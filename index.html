@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>René OUATTARA - Ka Faso Nafa Kama</title>
+    <!-- Firebase SDK -->
+    <script type="module">
+      import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+      import { getFirestore, doc, setDoc, getDoc, collection, getDocs } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+      const firebaseConfig = {
+        apiKey: "AIzaSyCAjF5f6zfbeAY_N7BKwxSXp3SN5s29jsk",
+        authDomain: "nafasira.firebaseapp.com",
+        projectId: "nafasira",
+        storageBucket: "nafasira.firebasestorage.app",
+        messagingSenderId: "742893872284",
+        appId: "1:742893872284:web:df2bb9d33f1868e7513959",
+        measurementId: "G-FL31VXG7QK"
+      };
+
+      const app = initializeApp(firebaseConfig);
+      const db = getFirestore(app);
+
+      // ---- expose to window so non-module scripts can access ----
+      window._firestore = db;
+      window._fsDoc    = doc;
+      window._fsSetDoc = setDoc;
+      window._fsGetDoc = getDoc;
+      window._fsColl   = collection;
+      window._fsGetDocs= getDocs;
+
+      // ---- Pull-All: sync ALL collections from Firestore into localStorage ----
+      async function syncAllFromFirestore() {
+        const keys = Object.values(window._DB_KEYS || {});
+        if (!keys.length) { setTimeout(syncAllFromFirestore, 200); return; }
+
+        // Show sync badge
+        const badge = document.getElementById('syncBadge');
+        if (badge) { badge.textContent = '🔄 Sync…'; badge.style.background = '#17a2b8'; }
+
+        let synced = 0;
+        for (const key of keys) {
+          try {
+            const snap = await window._fsGetDoc(window._fsDoc(db, 'nafasira_data', key));
+            if (snap.exists()) {
+              const remote = snap.data().value;
+              // Merge strategy: remote wins if local is empty, otherwise merge by _id
+              const local = (() => { try { return JSON.parse(localStorage.getItem(key)) || []; } catch { return []; } })();
+              if (!local.length && remote.length) {
+                localStorage.setItem(key, JSON.stringify(remote));
+                synced++;
+              } else if (remote.length) {
+                // Merge: keep local items + add remote items not in local
+                const localIds = new Set(local.map(x => x._id));
+                const merged = [...local, ...remote.filter(x => !localIds.has(x._id))];
+                localStorage.setItem(key, JSON.stringify(merged));
+                synced++;
+              }
+            }
+          } catch(e) { /* offline / permission */ }
+        }
+        if (badge) { badge.textContent = '☁️ Sync OK'; badge.style.background = '#28a745'; setTimeout(()=>{ badge.textContent='☁️ Cloud'; badge.style.background='#6f42c1'; }, 3000); }
+        // Re-render UI after remote data is merged
+        if (typeof window.renderAll === 'function') { window.renderAll(); window.refreshDash(); }
+      }
+
+      window._syncAllFromFirestore = syncAllFromFirestore;
+
+      // Wait for DOM + non-module script to register DB_KEYS
+      window.addEventListener('load', () => setTimeout(syncAllFromFirestore, 500));
+    </script>
+    <style>
+        :root{--primary:#2d5016;--primary-light:#4a7c28;--primary-dark:#1a300d;--secondary:#8B4513;--secondary-light:#a0522d;--accent:#d4a017;--accent-light:#f0c040;--bg:#f0ebe3;--card-bg:#fff;--text:#2c2c2c;--text-light:#666;--border:#ddd;--success:#28a745;--warning:#ffc107;--danger:#dc3545;--info:#17a2b8;--shadow:0 4px 15px rgba(0,0,0,.08);--radius:12px;--sidebar-width:260px;--sidebar-collapsed:70px;--header-height:60px}
+        *{margin:0;padding:0;box-sizing:border-box}
+        body{font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;background:var(--bg);color:var(--text);line-height:1.6;overflow-x:hidden}
+        .app-layout{display:flex;min-height:100vh}
+        .sidebar{width:var(--sidebar-width);background:linear-gradient(180deg,var(--primary-dark) 0%,var(--primary) 40%,var(--primary-light) 100%);color:#fff;position:fixed;top:0;left:0;bottom:0;z-index:1000;display:flex;flex-direction:column;transition:width .3s,transform .3s;overflow:hidden;box-shadow:4px 0 25px rgba(0,0,0,.2)}
+        .sidebar.collapsed{width:var(--sidebar-collapsed)}
+        .sidebar-header{padding:18px 15px;text-align:center;border-bottom:1px solid rgba(255,255,255,.1);flex-shrink:0}
+        .sidebar-header .logo-icon{font-size:2.4em;display:block;margin-bottom:6px}
+        .sidebar-header h1{font-size:1.05em;font-weight:800;white-space:nowrap;overflow:hidden}
+        .sidebar-header .subtitle{font-size:.72em;color:var(--accent-light);font-weight:600;font-style:italic;white-space:nowrap;overflow:hidden}
+        .collapsed .sidebar-header h1,.collapsed .sidebar-header .subtitle{display:none}
+        .collapsed .sidebar-header .logo-icon{font-size:1.8em}
+        .sidebar-nav{flex:1;overflow-y:auto;padding:8px 0;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.2) transparent}
+        .sidebar-nav::-webkit-scrollbar{width:4px}
+        .sidebar-nav::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:2px}
+        .nav-item{display:flex;align-items:center;gap:12px;padding:11px 18px;cursor:pointer;transition:all .25s;border-left:4px solid transparent;white-space:nowrap;color:rgba(255,255,255,.75);font-weight:500;font-size:.85em;position:relative}
+        .nav-item:hover{background:rgba(255,255,255,.1);color:#fff;border-left-color:rgba(255,255,255,.3)}
+        .nav-item.active{background:rgba(255,255,255,.15);color:#fff;border-left-color:var(--accent);font-weight:700}
+        .nav-item .nav-icon{font-size:1.25em;width:26px;text-align:center;flex-shrink:0}
+        .nav-item .nav-label{overflow:hidden;text-overflow:ellipsis}
+        .collapsed .nav-item .nav-label{display:none}
+        .collapsed .nav-item{justify-content:center;padding:11px 0}
+        .nav-item .nav-badge{background:var(--danger);color:#fff;font-size:.62em;padding:2px 6px;border-radius:10px;font-weight:700;margin-left:auto}
+        .collapsed .nav-item .nav-badge{position:absolute;top:4px;right:4px;margin:0}
+        .collapsed .nav-item::after{content:attr(data-tooltip);position:absolute;left:calc(var(--sidebar-collapsed) + 8px);background:var(--primary-dark);color:#fff;padding:5px 12px;border-radius:6px;font-size:.76em;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .2s;box-shadow:0 4px 12px rgba(0,0,0,.3);z-index:2000}
+        .collapsed .nav-item:hover::after{opacity:1}
+        .nav-divider{height:1px;background:rgba(255,255,255,.1);margin:5px 15px}
+        .nav-section-title{padding:7px 18px 3px;font-size:.6em;text-transform:uppercase;letter-spacing:2px;color:rgba(255,255,255,.4);font-weight:700}
+        .collapsed .nav-section-title{display:none}
+        .sidebar-footer{padding:10px 14px;border-top:1px solid rgba(255,255,255,.1);flex-shrink:0}
+        .sidebar-stat-mini{display:flex;justify-content:space-between;align-items:center;padding:2px 0;font-size:.73em}
+        .sidebar-stat-mini .val{font-weight:800;color:var(--accent-light)}
+        .collapsed .sidebar-footer{display:none}
+        .sidebar-toggle{padding:10px;text-align:center;cursor:pointer;border-top:1px solid rgba(255,255,255,.1);color:rgba(255,255,255,.6);font-size:1.1em;transition:all .3s;flex-shrink:0}
+        .sidebar-toggle:hover{background:rgba(255,255,255,.1);color:#fff}
+        .main-content{margin-left:var(--sidebar-width);flex:1;transition:margin-left .3s;min-height:100vh;display:flex;flex-direction:column}
+        .sidebar.collapsed~.main-content{margin-left:var(--sidebar-collapsed)}
+        .topbar{height:var(--header-height);background:#fff;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:0 20px;position:sticky;top:0;z-index:500;box-shadow:0 2px 10px rgba(0,0,0,.05)}
+        .topbar-left{display:flex;align-items:center;gap:12px}
+        .topbar-left h2{font-size:1.05em;color:var(--primary)}
+        .topbar-left .breadcrumb{font-size:.72em;color:var(--text-light)}
+        .topbar-right{display:flex;align-items:center;gap:10px}
+        .topbar-stat{text-align:center;padding:4px 10px;background:#f8f9fa;border-radius:8px}
+        .topbar-stat .val{font-size:.95em;font-weight:800;color:var(--primary)}
+        .topbar-stat .lbl{font-size:.58em;color:var(--text-light);text-transform:uppercase;letter-spacing:.5px}
+        .mobile-toggle{display:none;background:none;border:none;font-size:1.5em;cursor:pointer;color:var(--primary)}
+        .page-content{flex:1;padding:20px;max-width:1400px;width:100%}
+        .section{display:none;animation:fadeIn .35s ease}
+        .section.active{display:block}
+        @keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+        .card{background:var(--card-bg);border-radius:var(--radius);box-shadow:var(--shadow);margin-bottom:16px;overflow:hidden}
+        .card-header{background:linear-gradient(135deg,var(--primary),var(--primary-light));color:#fff;padding:13px 18px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+        .card-header.secondary-bg{background:linear-gradient(135deg,var(--secondary),var(--secondary-light))}
+        .card-header.info-bg{background:linear-gradient(135deg,var(--info),#20c997)}
+        .card-header.danger-bg{background:linear-gradient(135deg,var(--danger),#e74c3c)}
+        .card-header.warning-bg{background:linear-gradient(135deg,#e67e22,var(--warning))}
+        .card-header.success-bg{background:linear-gradient(135deg,var(--success),#20c997)}
+        .card-header.pink-bg{background:linear-gradient(135deg,#e91e8e,#ff6bb5)}
+        .card-header.purple-bg{background:linear-gradient(135deg,#6f42c1,#a855f7)}
+        .card-header.teal-bg{background:linear-gradient(135deg,#0d6e6e,#20c997)}
+        .card-header h2{font-size:.92em;display:flex;align-items:center;gap:7px}
+        .card-body{padding:18px}
+        .dashboard-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-bottom:20px}
+        .dash-card{background:var(--card-bg);border-radius:var(--radius);padding:18px;box-shadow:var(--shadow);border-left:5px solid var(--primary);transition:transform .3s,box-shadow .3s}
+        .dash-card:hover{transform:translateY(-3px);box-shadow:0 8px 25px rgba(0,0,0,.12)}
+        .dash-card.lait{border-left-color:var(--info)}
+        .dash-card.sante{border-left-color:var(--danger)}
+        .dash-card.finance{border-left-color:var(--success)}
+        .dash-card.embouche{border-left-color:var(--secondary)}
+        .dash-card.repro{border-left-color:#e91e8e}
+        .dash-card-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+        .dash-card-header h3{font-size:.72em;color:var(--text-light);text-transform:uppercase;letter-spacing:1px}
+        .dash-card-header .icon{font-size:1.5em}
+        .dash-card .value{font-size:1.9em;font-weight:800;color:var(--primary)}
+        .dash-card .trend{font-size:.78em;margin-top:2px}
+        .trend.up{color:var(--success)}
+        .trend.down{color:var(--danger)}
+        .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+        .form-group{display:flex;flex-direction:column}
+        .form-group label{font-weight:600;margin-bottom:3px;font-size:.82em}
+        .form-group .required{color:var(--danger)}
+        .form-group input,.form-group select,.form-group textarea{padding:8px 10px;border:2px solid var(--border);border-radius:8px;font-size:.86em;transition:border-color .3s,box-shadow .3s;background:#fafafa;font-family:inherit}
+        .form-group input:focus,.form-group select:focus,.form-group textarea:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px rgba(45,80,22,.12);background:#fff}
+        .form-group textarea{min-height:55px;resize:vertical}
+        .btn{padding:7px 16px;border:none;border-radius:8px;cursor:pointer;font-weight:700;font-size:.82em;transition:all .3s;display:inline-flex;align-items:center;gap:5px;text-transform:uppercase;letter-spacing:.5px}
+        .btn-primary{background:linear-gradient(135deg,var(--primary),var(--primary-light));color:#fff}
+        .btn-primary:hover{transform:translateY(-2px);box-shadow:0 4px 12px rgba(45,80,22,.3)}
+        .btn-secondary{background:linear-gradient(135deg,var(--secondary),var(--secondary-light));color:#fff}
+        .btn-success{background:linear-gradient(135deg,var(--success),#20c997);color:#fff}
+        .btn-danger{background:linear-gradient(135deg,var(--danger),#c0392b);color:#fff}
+        .btn-warning{background:linear-gradient(135deg,#e67e22,var(--warning));color:#fff}
+        .btn-info{background:linear-gradient(135deg,var(--info),#20c997);color:#fff}
+        .btn-pink{background:linear-gradient(135deg,#e91e8e,#ff6bb5);color:#fff}
+        .btn-purple{background:linear-gradient(135deg,#6f42c1,#a855f7);color:#fff}
+        .btn-teal{background:linear-gradient(135deg,#0d6e6e,#20c997);color:#fff}
+        .btn-outline{background:#fff;border:2px solid var(--border);color:var(--text)}
+        .btn-outline:hover{border-color:var(--primary);color:var(--primary)}
+        .btn-sm{padding:4px 10px;font-size:.74em}
+        .btn-group{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+        .table-wrapper{overflow-x:auto;margin-top:8px}
+        table{width:100%;border-collapse:collapse;font-size:.84em}
+        th{background:var(--primary);color:#fff;padding:9px 11px;text-align:left;font-weight:600;text-transform:uppercase;font-size:.72em;letter-spacing:.5px;white-space:nowrap}
+        td{padding:8px 11px;border-bottom:1px solid #eee}
+        tr:hover{background:#f8f9fa}
+        tr:nth-child(even){background:#fafafa}
+        .row-checkbox{width:18px;height:18px;cursor:pointer;accent-color:var(--primary)}
+        .select-all-checkbox{width:18px;height:18px;cursor:pointer;accent-color:var(--accent)}
+        .selection-bar{display:none;background:linear-gradient(135deg,var(--primary-dark),var(--primary));color:#fff;padding:10px 18px;border-radius:8px;margin-bottom:12px;align-items:center;justify-content:space-between;gap:10px;animation:fadeIn .3s}
+        .selection-bar.active{display:flex}
+        .selection-bar .sel-count{font-weight:700;font-size:.9em}
+        .selection-bar .sel-actions{display:flex;gap:8px}
+        .badge{padding:3px 8px;border-radius:20px;font-size:.68em;font-weight:700;text-transform:uppercase;letter-spacing:.5px}
+        .badge-success{background:#d4edda;color:#155724}
+        .badge-warning{background:#fff3cd;color:#856404}
+        .badge-danger{background:#f8d7da;color:#721c24}
+        .badge-info{background:#d1ecf1;color:#0c5460}
+        .badge-primary{background:#d4e8c2;color:var(--primary-dark)}
+        .badge-secondary{background:#e8d5c4;color:var(--secondary)}
+        .badge-purple{background:#e8d5f5;color:#6f42c1}
+        .badge-teal{background:#d1f5ef;color:#0d6e6e}
+        .alert{padding:11px 15px;border-radius:8px;margin-bottom:10px;display:flex;align-items:flex-start;gap:8px;font-weight:500;font-size:.86em}
+        .alert-warning{background:#fff3cd;border:1px solid #ffc107;color:#856404}
+        .alert-danger{background:#f8d7da;border:1px solid #dc3545;color:#721c24}
+        .alert-info{background:#d1ecf1;border:1px solid #17a2b8;color:#0c5460}
+        .alert-success{background:#d4edda;border:1px solid #28a745;color:#155724}
+        .toolbar{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap;align-items:center}
+        .search-box{flex:1;min-width:180px;position:relative}
+        .search-box input{width:100%;padding:8px 10px 8px 34px;border:2px solid var(--border);border-radius:8px;font-size:.86em;background:#fff}
+        .search-box::before{content:'🔍';position:absolute;left:9px;top:50%;transform:translateY(-50%)}
+        .filter-select{padding:8px 10px;border:2px solid var(--border);border-radius:8px;font-size:.86em;background:#fff;min-width:120px}
+        .charts-row{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
+        .chart-container{background:#fff;border-radius:var(--radius);padding:16px;box-shadow:var(--shadow)}
+        .bar-chart{display:flex;align-items:flex-end;gap:5px;height:160px;padding:6px 0}
+        .bar-col{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px}
+        .bar{width:100%;max-width:38px;border-radius:5px 5px 0 0;transition:height .5s;min-height:3px}
+        .bar-label{font-size:.63em;color:var(--text-light);text-align:center;font-weight:600}
+        .bar-value{font-size:.68em;font-weight:700}
+        .summary-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:16px}
+        .summary-box{background:#fff;padding:12px;border-radius:10px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.06)}
+        .summary-box .icon{font-size:1.5em;margin-bottom:2px}
+        .summary-box .num{font-size:1.4em;font-weight:800}
+        .summary-box .lbl{font-size:.7em;color:var(--text-light)}
+        .sub-tabs{display:flex;gap:4px;margin-bottom:14px;flex-wrap:wrap}
+        .sub-tab{padding:5px 13px;border:2px solid var(--primary);border-radius:25px;cursor:pointer;font-weight:600;font-size:.78em;transition:all .3s;color:var(--primary);background:#fff}
+        .sub-tab.active,.sub-tab:hover{background:var(--primary);color:#fff}
+        .sub-content{display:none}
+        .sub-content.active{display:block}
+        .timeline{position:relative;padding-left:24px}
+        .timeline::before{content:'';position:absolute;left:6px;top:0;bottom:0;width:3px;background:var(--border)}
+        .timeline-item{position:relative;margin-bottom:12px;padding:9px 12px;background:#f8f9fa;border-radius:8px;font-size:.86em}
+        .timeline-item::before{content:'';position:absolute;left:-21px;top:12px;width:10px;height:10px;border-radius:50%;background:var(--primary);border:2px solid #fff;box-shadow:0 0 0 2px var(--primary)}
+        .timeline-date{font-size:.74em;color:var(--text-light);font-weight:600}
+        .modal-overlay{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.55);z-index:2000;justify-content:center;align-items:center;padding:20px}
+        .modal-overlay.active{display:flex}
+        .modal{background:#fff;border-radius:var(--radius);width:100%;max-width:800px;max-height:90vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+        .modal-header{padding:14px 18px;background:linear-gradient(135deg,var(--primary),var(--primary-light));color:#fff;display:flex;justify-content:space-between;align-items:center;border-radius:var(--radius) var(--radius) 0 0}
+        .modal-close{background:rgba(255,255,255,.2);border:none;color:#fff;font-size:1.3em;cursor:pointer;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+        .modal-close:hover{background:rgba(255,255,255,.4)}
+        .modal-body{padding:18px}
+        .notification{position:fixed;top:20px;right:20px;z-index:3000;padding:11px 18px;border-radius:8px;color:#fff;font-weight:600;box-shadow:0 8px 25px rgba(0,0,0,.2);transform:translateX(120%);transition:transform .4s;max-width:350px;font-size:.86em}
+        .notification.show{transform:translateX(0)}
+        .notification.success{background:var(--success)}
+        .notification.error{background:var(--danger)}
+        .notification.info{background:var(--info)}
+        .footer{text-align:center;padding:16px;background:#fff;border-top:1px solid var(--border);font-size:.76em;color:var(--text-light);margin-top:auto}
+        .footer strong{color:var(--primary)}
+        .status-dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:4px}
+        .status-dot.green{background:var(--success)}
+        .status-dot.orange{background:var(--warning)}
+        .status-dot.red{background:var(--danger)}
+        .sidebar-overlay{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.5);z-index:999}
+        .sidebar-overlay.active{display:block}
+        .result-box{background:linear-gradient(135deg,#f8fff0,#e8f5e0);border:2px solid var(--primary-light);border-radius:var(--radius);padding:18px;margin-top:14px}
+        .result-box h3{color:var(--primary);margin-bottom:10px;font-size:.95em}
+        .result-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+        .result-item{background:#fff;padding:10px;border-radius:8px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.06)}
+        .result-item .ri-val{font-size:1.4em;font-weight:800;color:var(--primary)}
+        .result-item .ri-unit{font-size:.75em;color:var(--text-light)}
+        .result-item .ri-lbl{font-size:.72em;color:var(--text-light);margin-top:2px}
+        .protocol-timeline{display:flex;flex-direction:column;gap:0;margin-top:12px}
+        .proto-day{display:flex;align-items:stretch;gap:10px;position:relative;min-height:48px}
+        .proto-day .proto-marker{width:40px;display:flex;flex-direction:column;align-items:center;flex-shrink:0}
+        .proto-day .proto-dot{width:14px;height:14px;border-radius:50%;border:3px solid var(--primary);background:#fff;z-index:1;flex-shrink:0}
+        .proto-day .proto-dot.active{background:var(--primary)}
+        .proto-day .proto-dot.ia{background:#e91e8e;border-color:#e91e8e}
+        .proto-day .proto-dot.parasit{background:#0d6e6e;border-color:#0d6e6e}
+        .proto-day .proto-line{width:3px;background:var(--border);flex:1}
+        .proto-day:last-child .proto-line{display:none}
+        .proto-day .proto-content{flex:1;padding:3px 0 12px}
+        .proto-day .proto-date{font-weight:700;color:var(--primary);font-size:.82em}
+        .proto-day .proto-action{font-size:.82em;background:#f0f7e6;padding:5px 10px;border-radius:6px;margin-top:3px;border-left:3px solid var(--primary)}
+        .proto-day .proto-action.ia-action{background:#fce4f0;border-left-color:#e91e8e}
+        .proto-day .proto-action.parasit-action{background:#e0f5f0;border-left-color:#0d6e6e}
+        .proto-day .proto-jnum{font-size:.68em;color:var(--text-light);font-weight:600}
+        .parasit-card{background:linear-gradient(135deg,#e0f5f0,#f0faf7);border:2px solid #0d6e6e;border-radius:var(--radius);padding:16px;margin-top:12px}
+        .parasit-card h4{color:#0d6e6e;margin-bottom:8px;font-size:.9em}
+        /* Auto-expense indicator */
+        .auto-expense{display:inline-flex;align-items:center;gap:3px;font-size:.68em;color:var(--info);font-weight:600;margin-left:6px;background:#d1ecf1;padding:1px 6px;border-radius:10px;}
+        @media(max-width:992px){.sidebar{transform:translateX(-100%);width:var(--sidebar-width)!important}.sidebar.mobile-open{transform:translateX(0)}.main-content{margin-left:0!important}.mobile-toggle{display:block}.charts-row{grid-template-columns:1fr}.topbar-stat{display:none}}
+        @media(max-width:600px){.page-content{padding:10px}.dashboard-grid{grid-template-columns:1fr 1fr}.form-grid{grid-template-columns:1fr}.summary-row{grid-template-columns:1fr 1fr}.result-grid{grid-template-columns:1fr 1fr}}
+        @media(max-width:400px){.dashboard-grid{grid-template-columns:1fr}}
+        @media print{.sidebar,.topbar,.btn,.toolbar,.sidebar-overlay,.selection-bar{display:none!important}.main-content{margin-left:0!important}.section{display:block!important}.card{box-shadow:none;border:1px solid #ccc;break-inside:avoid}body{background:#fff}}
+    </style>
+</head>
+<body>
+<div class="notification" id="notification"></div>
+<div class="modal-overlay" id="modalOverlay"><div class="modal"><div class="modal-header"><h2 id="modalTitle"></h2><button class="modal-close" onclick="closeModal()">×</button></div><div class="modal-body" id="modalBody"></div></div></div>
+<div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleMobile()"></div>
+<div class="app-layout">
+<aside class="sidebar" id="sidebar">
+    <div class="sidebar-header"><span class="logo-icon">🐄</span><h1>René OUATTARA</h1><div class="subtitle">✨ Ka Faso Nafa Kama ✨</div></div>
+    <div class="nav-section-title">Principal</div>
+    <nav class="sidebar-nav">
+        <div class="nav-item active" data-section="dashboard" data-tooltip="Tableau de Bord"><span class="nav-icon">📊</span><span class="nav-label">Tableau de Bord</span></div>
+        <div class="nav-item" data-section="troupeau" data-tooltip="Troupeau"><span class="nav-icon">🐂</span><span class="nav-label">Troupeau</span><span class="nav-badge" id="badgeAnim">0</span></div>
+        <div class="nav-divider"></div><div class="nav-section-title">Production</div>
+        <div class="nav-item" data-section="laiterie" data-tooltip="Lait"><span class="nav-icon">🥛</span><span class="nav-label">Production Laitière</span></div>
+        <div class="nav-item" data-section="embouche" data-tooltip="Embouche"><span class="nav-icon">🥩</span><span class="nav-label">Embouche</span></div>
+        <div class="nav-item" data-section="reproduction" data-tooltip="Reproduction"><span class="nav-icon">💕</span><span class="nav-label">Reproduction</span></div>
+        <div class="nav-divider"></div><div class="nav-section-title">Suivi</div>
+        <div class="nav-item" data-section="sante" data-tooltip="Santé"><span class="nav-icon">💉</span><span class="nav-label">Santé Animale</span><span class="nav-badge" id="badgeAlert" style="display:none">0</span></div>
+        <div class="nav-item" data-section="deparasitage" data-tooltip="Déparasitage"><span class="nav-icon">🐛</span><span class="nav-label">Déparasitage</span></div>
+        <div class="nav-item" data-section="alimentation" data-tooltip="Alimentation"><span class="nav-icon">🌾</span><span class="nav-label">Alimentation</span></div>
+        <div class="nav-divider"></div><div class="nav-section-title">Gestion</div>
+        <div class="nav-item" data-section="finances" data-tooltip="Finances"><span class="nav-icon">💰</span><span class="nav-label">Finances</span></div>
+        <div class="nav-item" data-section="rapports" data-tooltip="Rapports"><span class="nav-icon">📋</span><span class="nav-label">Rapports</span></div>
+    </nav>
+    <div class="sidebar-footer"><div class="sidebar-stat-mini"><span>🐄 Cheptel</span><span class="val" id="sfA">0</span></div><div class="sidebar-stat-mini"><span>🥛 Lait/j</span><span class="val" id="sfL">0L</span></div><div class="sidebar-stat-mini"><span>⚠️ Alertes</span><span class="val" id="sfAl">0</span></div></div>
+    <div class="sidebar-toggle" onclick="toggleSidebar()"><span id="toggleIcon">◀</span></div>
+</aside>
+<div class="main-content">
+<div class="topbar">
+    <div class="topbar-left"><button class="mobile-toggle" onclick="toggleMobile()">☰</button><div><h2 id="pageTitle">📊 Tableau de Bord</h2><div class="breadcrumb" id="breadcrumb">Accueil</div></div></div>
+    <div class="topbar-right"><div class="topbar-stat"><div class="val" id="tbC">0</div><div class="lbl">Cheptel</div></div><div class="topbar-stat"><div class="val" id="tbL">0L</div><div class="lbl">Lait/J</div></div><div style="font-size:.72em;color:var(--text-light)" id="curDate"></div>
+    <span id="syncBadge" onclick="if(window._syncAllFromFirestore)window._syncAllFromFirestore()" title="Synchronisation Firebase — cliquer pour forcer" style="cursor:pointer;font-size:.68em;font-weight:700;padding:4px 10px;border-radius:12px;background:#6f42c1;color:#fff;white-space:nowrap;user-select:none">☁️ Cloud</span>
+    </div>
+</div>
+<div class="page-content">
+
+<!-- DASHBOARD -->
+<div class="section active" id="sec-dashboard">
+    <div id="dashAlerts"></div>
+    <div class="dashboard-grid">
+        <div class="dash-card"><div class="dash-card-header"><h3>Cheptel</h3><span class="icon">🐄</span></div><div class="value" id="dC">0</div><div class="trend" id="dCt">--</div></div>
+        <div class="dash-card lait"><div class="dash-card-header"><h3>Lait/J</h3><span class="icon">🥛</span></div><div class="value" id="dL">0L</div></div>
+        <div class="dash-card embouche"><div class="dash-card-header"><h3>Embouche</h3><span class="icon">🥩</span></div><div class="value" id="dE">0</div></div>
+        <div class="dash-card repro"><div class="dash-card-header"><h3>Gestations</h3><span class="icon">🤰</span></div><div class="value" id="dG">0</div></div>
+        <div class="dash-card sante"><div class="dash-card-header"><h3>Alertes</h3><span class="icon">⚠️</span></div><div class="value" id="dAl">0</div></div>
+        <div class="dash-card finance"><div class="dash-card-header"><h3>Solde Mois</h3><span class="icon">💰</span></div><div class="value" id="dS">0</div><div class="trend">FCFA</div></div>
+    </div>
+    <div class="charts-row">
+        <div class="chart-container"><h3 style="margin-bottom:8px;color:var(--primary);font-size:.88em">📈 Lait (7j)</h3><div class="bar-chart" id="laitChart"></div></div>
+        <div class="chart-container"><h3 style="margin-bottom:8px;color:var(--primary);font-size:.88em">📊 Troupeau</h3><div id="troupChart"></div></div>
+    </div>
+    <!-- Auto-expenses summary on dashboard -->
+    <div class="card"><div class="card-header success-bg"><h2>💰 Dernières Dépenses Auto-enregistrées</h2></div><div class="card-body"><div class="table-wrapper"><table><thead><tr><th>Date</th><th>Source</th><th>Description</th><th>Montant</th></tr></thead><tbody id="autoExpBody"></tbody></table></div></div></div>
+    <div class="card"><div class="card-header"><h2>🕐 Activités</h2></div><div class="card-body"><div class="timeline" id="recentAct"><div class="timeline-item"><div class="timeline-date">Bienvenue!</div><div>→ <b>Troupeau</b></div></div></div></div></div>
+</div>
+
+<!-- TROUPEAU -->
+<div class="section" id="sec-troupeau">
+    <div class="card"><div class="card-header"><h2>➕ Animal</h2><button class="btn btn-sm" style="background:rgba(255,255,255,.2);color:#fff" onclick="toggleForm('frmA')">±</button></div>
+    <div class="card-body" id="frmA">
+        <div class="form-grid">
+            <div class="form-group"><label>N° ID <span class="required">*</span></label><input id="aId" placeholder="BV-001"></div>
+            <div class="form-group"><label>Nom</label><input id="aNom"></div>
+            <div class="form-group"><label>Race <span class="required">*</span></label><select id="aRace"><option value="">--</option><option>Zébu Peul</option><option>Zébu Azawak</option><option>Borgou</option><option>N'Dama</option><option>Holstein</option><option>Croisé</option><option>Autre</option></select></div>
+            <div class="form-group"><label>Sexe <span class="required">*</span></label><select id="aSexe"><option value="">--</option><option>Mâle</option><option>Femelle</option></select></div>
+            <div class="form-group"><label>Date Naiss.</label><input type="date" id="aDN"></div>
+            <div class="form-group"><label>Poids (kg)</label><input type="number" id="aPds"></div>
+            <div class="form-group"><label>Catégorie <span class="required">*</span></label><select id="aCat"><option value="">--</option><option>Veau</option><option>Génisse</option><option>Vache laitière</option><option>Vache allaitante</option><option>Taureau</option><option>Taurillon</option><option>Bœuf embouche</option><option>Réforme</option></select></div>
+            <div class="form-group"><label>Statut</label><select id="aStat"><option>Actif</option><option>Vendu</option><option>Mort</option></select></div>
+        </div>
+        <div class="btn-group"><button class="btn btn-primary" onclick="saveAnimal()">💾 Enregistrer</button><button class="btn btn-warning" onclick="clearA()">🔄</button></div>
+    </div></div>
+    <div class="card"><div class="card-header secondary-bg"><h2>📋 Troupeau</h2></div><div class="card-body">
+        <div class="selection-bar" id="selBarTroupeau"><span class="sel-count"><span id="selCountTroupeau">0</span> sélectionné(s)</span><div class="sel-actions"><button class="btn btn-sm btn-danger" onclick="delSel('animals','troupeau')">🗑️ Supprimer</button><button class="btn btn-sm btn-outline" onclick="deselAll('troupeau')">✖</button></div></div>
+        <div class="toolbar"><div class="search-box"><input id="srcA" placeholder="Rechercher..." oninput="filtA()"></div><select class="filter-select" id="fCat" onchange="filtA()"><option value="">Toutes cat.</option><option>Veau</option><option>Vache laitière</option><option>Bœuf embouche</option><option>Taureau</option></select><select class="filter-select" id="fStat" onchange="filtA()"><option value="">Tous</option><option>Actif</option><option>Vendu</option><option>Mort</option></select></div>
+        <div class="table-wrapper"><table id="troupeauTable"><thead><tr><th><input type="checkbox" class="select-all-checkbox" onchange="togAll(this,'troupeau')"></th><th>ID</th><th>Nom</th><th>Race</th><th>Sexe</th><th>Cat.</th><th>Poids</th><th>Statut</th><th>Act.</th></tr></thead><tbody id="troupeauBody"></tbody></table></div>
+    </div></div>
+</div>
+
+<!-- LAITERIE -->
+<div class="section" id="sec-laiterie">
+    <div class="summary-row"><div class="summary-box"><div class="icon">🐄</div><div class="num" id="nVT">0</div><div class="lbl">En traite</div></div><div class="summary-box"><div class="icon">🥛</div><div class="num" id="pJ">0L</div><div class="lbl">Prod/j</div></div><div class="summary-box"><div class="icon">📅</div><div class="num" id="pM">0L</div><div class="lbl">Prod/mois</div></div></div>
+    <div class="card"><div class="card-header info-bg"><h2>➕ Traite</h2></div><div class="card-body">
+        <div class="form-grid"><div class="form-group"><label>Date</label><input type="date" id="lD"></div><div class="form-group"><label>Vache</label><select id="lV"><option value="">--</option></select></div><div class="form-group"><label>Matin (L)</label><input type="number" step="0.1" id="lMat"></div><div class="form-group"><label>Soir (L)</label><input type="number" step="0.1" id="lSoir"></div></div>
+        <div class="btn-group"><button class="btn btn-info" onclick="saveLait()">💾</button></div>
+    </div></div>
+    <div class="card"><div class="card-header info-bg"><h2>📋 Historique</h2></div><div class="card-body">
+        <div class="selection-bar" id="selBarLait"><span class="sel-count"><span id="selCountLait">0</span> sél.</span><div class="sel-actions"><button class="btn btn-sm btn-danger" onclick="delSel('lait','lait')">🗑️</button><button class="btn btn-sm btn-outline" onclick="deselAll('lait')">✖</button></div></div>
+        <div class="table-wrapper"><table><thead><tr><th><input type="checkbox" class="select-all-checkbox" onchange="togAll(this,'lait')"></th><th>Date</th><th>Vache</th><th>Matin</th><th>Soir</th><th>Total</th></tr></thead><tbody id="laitBody"></tbody></table></div>
+    </div></div>
+</div>
+
+<!-- EMBOUCHE -->
+<div class="section" id="sec-embouche">
+    <div class="summary-row"><div class="summary-box"><div class="icon">🐂</div><div class="num" id="nE">0</div><div class="lbl">Têtes</div></div><div class="summary-box"><div class="icon">🌾</div><div class="num" id="tAE">0kg</div><div class="lbl">Alim/j lot</div></div></div>
+    <div class="card"><div class="card-header secondary-bg"><h2>➕ Lot + Calcul Ration</h2></div><div class="card-body">
+        <div class="alert alert-info">📐 <b>Auto-calcul INRA/CIRAD.</b> Le coût alimentaire estimé est <b>automatiquement enregistré dans les Finances</b> comme dépense. <span class="auto-expense">→ Finances auto</span></div>
+        <div class="form-grid">
+            <div class="form-group"><label>Nom Lot <span class="required">*</span></label><input id="loN" placeholder="Lot Tabaski"></div>
+            <div class="form-group"><label>Nb têtes <span class="required">*</span></label><input type="number" id="loNb" oninput="calcR()"></div>
+            <div class="form-group"><label>Poids moyen (kg) <span class="required">*</span></label><input type="number" id="loPM" oninput="calcR()"></div>
+            <div class="form-group"><label>Poids final (kg) <span class="required">*</span></label><input type="number" id="loPF" oninput="calcR()"></div>
+            <div class="form-group"><label>GMQ visé</label><select id="loGMQ" onchange="calcR()"><option value="0.5">0,5 kg/j</option><option value="0.75" selected>0,75 kg/j</option><option value="1.0">1,0 kg/j</option><option value="1.25">1,25 kg/j</option></select></div>
+            <div class="form-group"><label>Date début</label><input type="date" id="loDB"></div>
+        </div>
+        <div class="result-box" id="rRes" style="display:none"><h3>📊 Calcul</h3><div id="rGrid"></div><div class="table-wrapper" style="margin-top:8px"><table><thead><tr><th>Composant</th><th>/tête/j</th><th>Lot/j</th><th>Total période</th></tr></thead><tbody id="rDet"></tbody></table></div><div class="table-wrapper" style="margin-top:8px"><table><thead><tr><th>Aliment</th><th>Prix/kg</th><th>Total kg</th><th>Coût</th></tr></thead><tbody id="cDet"></tbody></table></div></div>
+        <div class="btn-group"><button class="btn btn-secondary" onclick="saveLot()">💾 Créer Lot <span class="auto-expense">→ Finances auto</span></button></div>
+    </div></div>
+    <div class="card"><div class="card-header secondary-bg"><h2>📋 Lots</h2></div><div class="card-body">
+        <div class="selection-bar" id="selBarLots"><span class="sel-count"><span id="selCountLots">0</span> sél.</span><div class="sel-actions"><button class="btn btn-sm btn-danger" onclick="delSel('lots','lots')">🗑️</button><button class="btn btn-sm btn-outline" onclick="deselAll('lots')">✖</button></div></div>
+        <div class="table-wrapper"><table><thead><tr><th><input type="checkbox" class="select-all-checkbox" onchange="togAll(this,'lots')"></th><th>Lot</th><th>Têtes</th><th>Pds</th><th>GMQ</th><th>Durée</th><th>Coût alim.</th><th>Statut</th></tr></thead><tbody id="embBody"></tbody></table></div>
+    </div></div>
+</div>
+
+<!-- REPRODUCTION -->
+<div class="section" id="sec-reproduction">
+    <div class="summary-row"><div class="summary-box"><div class="icon">🤰</div><div class="num" id="nG">0</div><div class="lbl">Gestantes</div></div><div class="summary-box"><div class="icon">🐣</div><div class="num" id="nVl">0</div><div class="lbl">Vêlages</div></div><div class="summary-box"><div class="icon">💉</div><div class="num" id="nIA">0</div><div class="lbl">IA</div></div></div>
+    <div class="card"><div class="card-header pink-bg"><h2>➕ Événement</h2></div><div class="card-body">
+        <div class="sub-tabs">
+            <div class="sub-tab active" onclick="switchSub(this,'rChal')">🔥 Chaleur</div>
+            <div class="sub-tab" onclick="switchSub(this,'rIA')">💉 IA <span class="auto-expense">💰</span></div>
+            <div class="sub-tab" onclick="switchSub(this,'rGest')">🤰 Gestation</div>
+            <div class="sub-tab" onclick="switchSub(this,'rVel')">🐣 Vêlage</div>
+            <div class="sub-tab" onclick="switchSub(this,'rProto')" style="border-color:#6f42c1;color:#6f42c1">📋 Protocoles <span class="auto-expense">💰</span></div>
+        </div>
+        <div class="sub-content active" id="rChal"><div class="form-grid"><div class="form-group"><label>Vache</label><select id="chV"><option value="">--</option></select></div><div class="form-group"><label>Date</label><input type="date" id="chD"></div><div class="form-group"><label>Signes</label><select id="chS"><option>Mugissement</option><option>Monte</option><option>Écoulement</option></select></div></div><div class="btn-group"><button class="btn btn-pink" onclick="saveChal()">💾</button></div></div>
+        <div class="sub-content" id="rIA">
+            <div class="alert alert-info">💰 Le coût de l'IA est <b>automatiquement enregistré comme dépense</b> dans les Finances.</div>
+            <div class="form-grid"><div class="form-group"><label>Vache</label><select id="iaV"><option value="">--</option></select></div><div class="form-group"><label>Date</label><input type="date" id="iaD"></div><div class="form-group"><label>Taureau/Semence</label><input id="iaT"></div><div class="form-group"><label>Technicien</label><input id="iaTech"></div><div class="form-group"><label>Coût IA (FCFA)</label><input type="number" id="iaC" placeholder="0"></div></div>
+            <div class="btn-group"><button class="btn btn-pink" onclick="saveIAr()">💾 Enregistrer <span class="auto-expense">→ Finances auto</span></button></div>
+        </div>
+        <div class="sub-content" id="rGest"><div class="form-grid"><div class="form-group"><label>Vache</label><select id="gV"><option value="">--</option></select></div><div class="form-group"><label>Date</label><input type="date" id="gD"></div><div class="form-group"><label>Résultat</label><select id="gR"><option>Positive</option><option>Negative</option><option>Douteuse</option></select></div></div><div class="btn-group"><button class="btn btn-pink" onclick="saveGest()">💾</button></div></div>
+        <div class="sub-content" id="rVel"><div class="form-grid"><div class="form-group"><label>Vache</label><select id="vV"><option value="">--</option></select></div><div class="form-group"><label>Date</label><input type="date" id="vD"></div><div class="form-group"><label>Sexe veau</label><select id="vSx"><option>Mâle</option><option>Femelle</option></select></div><div class="form-group"><label>Déroulement</label><select id="vDr"><option>Normal</option><option>Dystocique</option><option>Mort-né</option></select></div></div><div class="btn-group"><button class="btn btn-pink" onclick="saveVel()">💾</button></div></div>
+        <div class="sub-content" id="rProto">
+            <div class="alert alert-info">📋 Le coût du protocole est <b>automatiquement enregistré comme dépense IA/Reproduction</b>.</div>
+            <div class="form-grid"><div class="form-group"><label>Vache(s)</label><input id="prV" placeholder="BV-001, BV-005"></div><div class="form-group"><label>Protocole</label><select id="prT" onchange="genProto()"><option value="">--</option><option value="PGF2a">PGF2α (14j)</option><option value="Ovsynch">Ovsynch (10j)</option><option value="CIDR">CIDR (12j)</option><option value="Crestar">Crestar (12j)</option><option value="CoSynch">CoSynch (10j)</option></select></div><div class="form-group"><label>Date J0</label><input type="date" id="prD" onchange="genProto()"></div><div class="form-group"><label>Coût protocole (FCFA)</label><input type="number" id="prCout" placeholder="Ex: 15000"></div></div>
+            <div id="prRes" style="display:none"></div>
+            <div class="btn-group"><button class="btn btn-purple" onclick="saveProto()">💾 Enregistrer <span class="auto-expense">→ Finances auto</span></button></div>
+        </div>
+    </div></div>
+    <div class="card"><div class="card-header pink-bg"><h2>📋 Historique</h2></div><div class="card-body">
+        <div class="selection-bar" id="selBarRepro"><span class="sel-count"><span id="selCountRepro">0</span> sél.</span><div class="sel-actions"><button class="btn btn-sm btn-danger" onclick="delSel('repro','repro')">🗑️</button><button class="btn btn-sm btn-outline" onclick="deselAll('repro')">✖</button></div></div>
+        <div class="table-wrapper"><table><thead><tr><th><input type="checkbox" class="select-all-checkbox" onchange="togAll(this,'repro')"></th><th>Date</th><th>Vache</th><th>Type</th><th>Détails</th><th>Coût</th></tr></thead><tbody id="reproBody"></tbody></table></div>
+    </div></div>
+</div>
+
+<!-- SANTÉ -->
+<div class="section" id="sec-sante">
+    <div id="santeAlerts"></div>
+    <div class="card"><div class="card-header danger-bg"><h2>➕ Acte Sanitaire <span class="auto-expense">💰 → Finances auto</span></h2></div><div class="card-body">
+        <div class="sub-tabs"><div class="sub-tab active" onclick="switchSub(this,'sVac')">💉 Vaccin</div><div class="sub-tab" onclick="switchSub(this,'sTr')">💊 Traitement</div></div>
+        <div class="sub-content active" id="sVac"><div class="form-grid"><div class="form-group"><label>Animal(s)</label><input id="vcA" placeholder="Tout le troupeau"></div><div class="form-group"><label>Date</label><input type="date" id="vcD"></div><div class="form-group"><label>Vaccin</label><select id="vcN"><option value="">--</option><option>PPCB</option><option>Charbon symptomatique</option><option>Pasteurellose</option><option>Fièvre aphteuse</option><option>Autre</option></select></div><div class="form-group"><label>Rappel</label><input type="date" id="vcR"></div><div class="form-group"><label>Coût (FCFA)</label><input type="number" id="vcC" placeholder="0"></div></div><div class="btn-group"><button class="btn btn-danger" onclick="saveVac()">💾 <span class="auto-expense">→ Finances</span></button></div></div>
+        <div class="sub-content" id="sTr"><div class="form-grid"><div class="form-group"><label>Animal</label><select id="trA"><option value="">--</option></select></div><div class="form-group"><label>Date</label><input type="date" id="trD"></div><div class="form-group"><label>Diagnostic</label><input id="trDg"></div><div class="form-group"><label>Médicament</label><input id="trMd"></div><div class="form-group"><label>Coût (FCFA)</label><input type="number" id="trC" placeholder="0"></div></div><div class="btn-group"><button class="btn btn-danger" onclick="saveTr()">💾 <span class="auto-expense">→ Finances</span></button></div></div>
+    </div></div>
+    <div class="card"><div class="card-header danger-bg"><h2>📋 Historique</h2></div><div class="card-body">
+        <div class="selection-bar" id="selBarSante"><span class="sel-count"><span id="selCountSante">0</span> sél.</span><div class="sel-actions"><button class="btn btn-sm btn-danger" onclick="delSel('sante','sante')">🗑️</button><button class="btn btn-sm btn-outline" onclick="deselAll('sante')">✖</button></div></div>
+        <div class="table-wrapper"><table><thead><tr><th><input type="checkbox" class="select-all-checkbox" onchange="togAll(this,'sante')"></th><th>Date</th><th>Animal</th><th>Type</th><th>Détails</th><th>Coût</th><th>Rappel</th><th>Source</th></tr></thead><tbody id="santeBody"></tbody></table></div>
+    </div></div>
+</div>
+
+<!-- DÉPARASITAGE -->
+<div class="section" id="sec-deparasitage">
+    <div class="alert alert-warning">⚠️ <b>IMPORTANT :</b> Programme indicatif (CIRDES, INERA). <b>Consultez votre vétérinaire.</b> Les coûts sont <b>automatiquement enregistrés dans les Finances</b>.</div>
+    <div class="card"><div class="card-header teal-bg"><h2>🐛 Programme Déparasitage</h2></div><div class="card-body">
+        <div class="sub-tabs"><div class="sub-tab active" onclick="switchSub(this,'dpAuto')" style="border-color:#0d6e6e;color:#0d6e6e">🤖 Automatique</div><div class="sub-tab" onclick="switchSub(this,'dpMan')" style="border-color:#0d6e6e;color:#0d6e6e">✍️ Manuel</div></div>
+        <div class="sub-content active" id="dpAuto">
+            <div class="form-grid">
+                <div class="form-group"><label>Zone</label><select id="dpZ" onchange="genPar()"><option value="">--</option><option value="sahelienne">Sahélienne</option><option value="nord-soudanienne">Nord-Soudanienne</option><option value="sud-soudanienne">Sud-Soudanienne</option></select></div>
+                <div class="form-group"><label>Année</label><input type="number" id="dpY" value="2025" onchange="genPar()"></div>
+                <div class="form-group"><label>Nb têtes</label><input type="number" id="dpNb" placeholder="30" onchange="genPar()"></div>
+                <div class="form-group"><label>Glossines ?</label><select id="dpTs" onchange="genPar()"><option value="non">Non</option><option value="oui">Oui</option></select></div>
+                <div class="form-group"><label>Bas-fonds ?</label><select id="dpDv" onchange="genPar()"><option value="non">Non</option><option value="oui">Oui</option></select></div>
+            </div>
+            <div id="parRes" style="display:none"></div>
+            <div class="btn-group"><button class="btn btn-teal" onclick="saveParProg()">💾 Enregistrer Programme</button></div>
+        </div>
+        <div class="sub-content" id="dpMan">
+            <div class="alert alert-info">✍️ Les coûts saisis ici sont <b>automatiquement enregistrés comme dépenses vétérinaires</b>.</div>
+            <div class="form-grid">
+                <div class="form-group"><label>Animal(s)</label><input id="dmA" placeholder="Tout le troupeau"></div>
+                <div class="form-group"><label>Date</label><input type="date" id="dmD"></div>
+                <div class="form-group"><label>Parasite</label><select id="dmT"><option>Helminthes GI</option><option>Douves</option><option>Tiques</option><option>Trypanosomes</option><option>Gale</option><option>Mixte</option></select></div>
+                <div class="form-group"><label>Produit</label><select id="dmP"><option>Albendazole (Valbazen®)</option><option>Ivermectine (Ivomec®)</option><option>Lévamisole</option><option>Triclabendazole (Fasinex®)</option><option>Diminazène (Berenil®)</option><option>Amitraze (Taktic®)</option><option>Deltaméthrine (Butox®)</option><option>Autre</option></select></div>
+                <div class="form-group"><label>Posologie</label><input id="dmPo" placeholder="10mg/kg PO"></div>
+                <div class="form-group"><label>Prochain</label><input type="date" id="dmNx"></div>
+                <div class="form-group"><label>Coût (FCFA)</label><input type="number" id="dmC" placeholder="0"></div>
+                <div class="form-group"><label>Vétérinaire</label><input id="dmVt"></div>
+            </div>
+            <div class="btn-group"><button class="btn btn-teal" onclick="saveDepMan()">💾 Enregistrer <span class="auto-expense">→ Finances auto</span></button></div>
+        </div>
+    </div></div>
+    <div class="card"><div class="card-header teal-bg"><h2>📋 Historique</h2></div><div class="card-body">
+        <div class="selection-bar" id="selBarDep"><span class="sel-count"><span id="selCountDep">0</span> sél.</span><div class="sel-actions"><button class="btn btn-sm btn-danger" onclick="delSel('deparasitage','dep')">🗑️</button><button class="btn btn-sm btn-outline" onclick="deselAll('dep')">✖</button></div></div>
+        <div class="table-wrapper"><table><thead><tr><th><input type="checkbox" class="select-all-checkbox" onchange="togAll(this,'dep')"></th><th>Date</th><th>Animal</th><th>Parasite</th><th>Produit</th><th>Coût</th><th>Prochain</th></tr></thead><tbody id="depBody"></tbody></table></div>
+    </div></div>
+</div>
+
+<!-- ALIMENTATION -->
+<div class="section" id="sec-alimentation">
+    <div class="card"><div class="card-header warning-bg"><h2>➕ Stock <span class="auto-expense">Achats → Finances auto</span></h2></div><div class="card-body">
+        <div class="form-grid">
+            <div class="form-group"><label>Date</label><input type="date" id="stD"></div>
+            <div class="form-group"><label>Aliment</label><select id="stT"><option value="">--</option><option>Tourteau coton</option><option>Son de blé</option><option>Son de maïs</option><option>Foin</option><option>Paille</option><option>Sel/CMV</option><option>SPAI</option><option>Autre</option></select></div>
+            <div class="form-group"><label>Opération</label><select id="stOp"><option value="Achat">Achat</option><option value="Utilisation">Utilisation</option></select></div>
+            <div class="form-group"><label>Qté (kg)</label><input type="number" id="stQ"></div>
+            <div class="form-group"><label>Prix/kg</label><input type="number" id="stPU" placeholder="0"></div>
+        </div>
+        <div class="btn-group"><button class="btn btn-warning" onclick="saveStock()">💾 <span class="auto-expense">→ Finances si achat</span></button></div>
+    </div></div>
+    <div class="card"><div class="card-header warning-bg"><h2>📦 Stocks</h2></div><div class="card-body"><div class="table-wrapper"><table><thead><tr><th>Aliment</th><th>Stock</th><th>Valeur</th><th>Niveau</th></tr></thead><tbody id="stockBody"></tbody></table></div></div></div>
+    <div class="card"><div class="card-header warning-bg"><h2>📋 Historique</h2></div><div class="card-body">
+        <div class="selection-bar" id="selBarAlim"><span class="sel-count"><span id="selCountAlim">0</span> sél.</span><div class="sel-actions"><button class="btn btn-sm btn-danger" onclick="delSel('stocks','alim')">🗑️</button><button class="btn btn-sm btn-outline" onclick="deselAll('alim')">✖</button></div></div>
+        <div class="table-wrapper"><table><thead><tr><th><input type="checkbox" class="select-all-checkbox" onchange="togAll(this,'alim')"></th><th>Date</th><th>Op.</th><th>Aliment</th><th>Qté</th><th>Montant</th><th>Source</th></tr></thead><tbody id="alimBody"></tbody></table></div>
+    </div></div>
+</div>
+
+<!-- FINANCES -->
+<div class="section" id="sec-finances">
+    <div class="summary-row">
+        <div class="summary-box" style="border:2px solid var(--success)"><div class="icon">📈</div><div class="num" style="color:var(--success)" id="fR">0</div><div class="lbl">Recettes</div></div>
+        <div class="summary-box" style="border:2px solid var(--danger)"><div class="icon">📉</div><div class="num" style="color:var(--danger)" id="fD">0</div><div class="lbl">Dépenses</div></div>
+        <div class="summary-box" style="border:2px solid var(--primary)"><div class="icon">💎</div><div class="num" style="color:var(--primary)" id="fS">0</div><div class="lbl">Solde</div></div>
+    </div>
+    <div class="alert alert-success">✅ Les dépenses des modules <b>Santé, Déparasitage, Reproduction (IA, Protocoles), Alimentation (achats)</b> et <b>Embouche (coût alim.)</b> sont automatiquement enregistrées ici avec la mention de leur source.</div>
+    <div class="card"><div class="card-header success-bg"><h2>➕ Transaction Manuelle</h2></div><div class="card-body">
+        <div class="form-grid">
+            <div class="form-group"><label>Date</label><input type="date" id="fnD"></div>
+            <div class="form-group"><label>Type</label><select id="fnT"><option value="Recette">📈 Recette</option><option value="Dépense">📉 Dépense</option></select></div>
+            <div class="form-group"><label>Catégorie</label><select id="fnCat"><option value="">--</option><optgroup label="Recettes"><option>Vente lait</option><option>Vente animal</option><option>Autre recette</option></optgroup><optgroup label="Dépenses"><option>Achat aliment</option><option>Frais vétérinaires</option><option>Main d'œuvre</option><option>Transport</option><option>IA/Reproduction</option><option>Autre dépense</option></optgroup></select></div>
+            <div class="form-group"><label>Montant (FCFA)</label><input type="number" id="fnM" placeholder="0"></div>
+            <div class="form-group"><label>Mode</label><select id="fnMo"><option>Espèces</option><option>Mobile Money</option><option>Crédit</option></select></div>
+        </div>
+        <div class="form-group" style="margin-top:8px"><label>Description</label><textarea id="fnDesc"></textarea></div>
+        <div class="btn-group"><button class="btn btn-success" onclick="saveFin()">💾</button></div>
+    </div></div>
+    <div class="card"><div class="card-header success-bg"><h2>📋 Journal Complet (Manuel + Auto)</h2></div><div class="card-body">
+        <div class="selection-bar" id="selBarFin"><span class="sel-count"><span id="selCountFin">0</span> sél.</span><div class="sel-actions"><button class="btn btn-sm btn-danger" onclick="delSel('finances','fin')">🗑️</button><button class="btn btn-sm btn-outline" onclick="deselAll('fin')">✖</button></div></div>
+        <div class="toolbar"><div class="search-box"><input id="srcF" placeholder="Rechercher..." oninput="filtF()"></div><select class="filter-select" id="fFT" onchange="filtF()"><option value="">Tous</option><option>Recette</option><option>Dépense</option></select><select class="filter-select" id="fFS" onchange="filtF()"><option value="">Toutes sources</option><option value="Manuel">Manuel</option><option value="Auto">Auto</option></select></div>
+        <div class="table-wrapper"><table id="finTable"><thead><tr><th><input type="checkbox" class="select-all-checkbox" onchange="togAll(this,'fin')"></th><th>Date</th><th>Type</th><th>Cat.</th><th>Description</th><th>Montant</th><th>Mode</th><th>Source</th></tr></thead><tbody id="finBody"></tbody></table></div>
+    </div></div>
+</div>
+
+<!-- RAPPORTS -->
+<div class="section" id="sec-rapports">
+    <div class="card"><div class="card-header"><h2>📊 Rapport</h2></div><div class="card-body"><div class="form-grid"><div class="form-group"><label>Type</label><select id="rpT"><option value="general">Général</option><option value="financier">Financier (inclut dépenses auto)</option><option value="lait">Laitier</option><option value="parasit">Déparasitage</option></select></div><div class="form-group"><label>Du</label><input type="date" id="rpDu"></div><div class="form-group"><label>Au</label><input type="date" id="rpAu"></div></div><div class="btn-group"><button class="btn btn-primary" onclick="genRap()">📊 Générer</button><button class="btn btn-info" onclick="window.print()">🖨️</button></div></div></div>
+    <div class="card" id="rpRes" style="display:none"><div class="card-header"><h2>📄 Résultat</h2></div><div class="card-body" id="rpCont"></div></div>
+</div>
+
+</div>
+<div class="footer"><strong>René OUATTARA — Ka Faso Nafa Kama 🌾</strong> | © 2025</div>
+</div>
+</div>
+
+<script>
+// ===== DATA =====
+const DB={animals:'ro_a',lait:'ro_l',lots:'ro_lo',repro:'ro_r',sante:'ro_s',stocks:'ro_st',finances:'ro_f',activities:'ro_ac',protocoles:'ro_pr',deparasitage:'ro_dep',parasitProg:'ro_pp'};
+window._DB_KEYS = DB; // expose for Firebase module
+
+// ---- READ: localStorage first (instant), Firestore in background ----
+const G = k => {
+  try { return JSON.parse(localStorage.getItem(k)) || []; }
+  catch { return []; }
+};
+
+// ---- WRITE: localStorage (sync) + Firestore (async, fire-and-forget) ----
+const S = (k, d) => {
+  // 1. Write to localStorage immediately
+  localStorage.setItem(k, JSON.stringify(d));
+
+  // 2. Write to Firestore asynchronously (non-blocking)
+  if (window._firestore && window._fsDoc && window._fsSetDoc) {
+    const badge = document.getElementById('syncBadge');
+    window._fsSetDoc(
+      window._fsDoc(window._firestore, 'nafasira_data', k),
+      { value: d, updatedAt: new Date().toISOString(), key: k }
+    ).then(() => {
+      if (badge) { badge.textContent = '☁️ Sauvé'; badge.style.background = '#28a745'; setTimeout(()=>{ badge.textContent='☁️ Cloud'; badge.style.background='#6f42c1'; }, 2000); }
+    }).catch(err => {
+      console.warn('[Firebase] Écriture échouée (hors ligne?), données conservées en local.', err);
+      if (badge) { badge.textContent = '📵 Hors ligne'; badge.style.background = '#dc3545'; setTimeout(()=>{ badge.textContent='☁️ Cloud'; badge.style.background='#6f42c1'; }, 4000); }
+    });
+  }
+};
+
+const U=()=>Date.now().toString(36)+Math.random().toString(36).substr(2);
+const T=()=>new Date().toISOString().split('T')[0];
+const F=n=>new Intl.NumberFormat('fr-FR').format(n);
+const CA=d=>{if(!d)return'--';const m=(new Date().getFullYear()-new Date(d).getFullYear())*12+(new Date().getMonth()-new Date(d).getMonth());return m<12?m+'m':Math.floor(m/12)+'a';};
+const DB2=(a,b)=>Math.round((new Date(b)-new Date(a))/864e5);
+const AD=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x.toISOString().split('T')[0];};
+const ADF=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x.toLocaleDateString('fr-FR',{weekday:'short',day:'numeric',month:'short'});};
+
+// ===== CENTRALIZED AUTO-EXPENSE FUNCTION =====
+// This is the KEY function: any module calls this to auto-register a finance entry
+function autoExpense(date, categorie, montant, description, source) {
+    if (!montant || montant <= 0) return;
+    const fin = G(DB.finances);
+    fin.push({
+        _id: U(),
+        date: date || T(),
+        type: 'Dépense',
+        categorie: categorie,
+        montant: montant,
+        description: description,
+        mode: 'Espèces',
+        source: 'Auto: ' + source // Mark as auto-generated
+    });
+    S(DB.finances, fin);
+    addAct('💰 Dépense auto (' + source + '): ' + F(montant) + ' FCFA');
+}
+
+function autoRecette(date, categorie, montant, description, source) {
+    if (!montant || montant <= 0) return;
+    const fin = G(DB.finances);
+    fin.push({
+        _id: U(),
+        date: date || T(),
+        type: 'Recette',
+        categorie: categorie,
+        montant: montant,
+        description: description,
+        mode: 'Espèces',
+        source: 'Auto: ' + source
+    });
+    S(DB.finances, fin);
+}
+
+// ===== NOTIFY + ACTIVITY =====
+function notify(m,t='success'){const n=document.getElementById('notification');n.textContent=m;n.className='notification '+t+' show';setTimeout(()=>n.classList.remove('show'),3500);}
+function addAct(t){const a=G(DB.activities);a.unshift({date:new Date().toLocaleString('fr-FR'),text:t});if(a.length>50)a.length=50;S(DB.activities,a);}
+
+// ===== SIDEBAR =====
+function toggleSidebar(){const sb=document.getElementById('sidebar');sb.classList.toggle('collapsed');document.getElementById('toggleIcon').textContent=sb.classList.contains('collapsed')?'▶':'◀';}
+function toggleMobile(){document.getElementById('sidebar').classList.toggle('mobile-open');document.getElementById('sidebarOverlay').classList.toggle('active');}
+const PGT={dashboard:'📊 Tableau de Bord',troupeau:'🐂 Troupeau',laiterie:'🥛 Lait',embouche:'🥩 Embouche',reproduction:'💕 Reproduction',sante:'💉 Santé',deparasitage:'🐛 Déparasitage',alimentation:'🌾 Alimentation',finances:'💰 Finances',rapports:'📋 Rapports'};
+document.querySelectorAll('.nav-item').forEach(i=>{i.addEventListener('click',function(){document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));this.classList.add('active');const s=this.dataset.section;document.querySelectorAll('.section').forEach(x=>x.classList.remove('active'));document.getElementById('sec-'+s).classList.add('active');document.getElementById('pageTitle').textContent=PGT[s]||s;document.getElementById('breadcrumb').textContent='Accueil / '+(PGT[s]||'');if(s==='dashboard')refreshDash();document.getElementById('sidebar').classList.remove('mobile-open');document.getElementById('sidebarOverlay').classList.remove('active');});});
+function switchSub(el,id){const p=el.closest('.card-body');p.querySelectorAll('.sub-tab').forEach(t=>t.classList.remove('active'));el.classList.add('active');p.querySelectorAll('.sub-content').forEach(c=>c.classList.remove('active'));document.getElementById(id).classList.add('active');}
+function toggleForm(id){const e=document.getElementById(id);e.style.display=e.style.display==='none'?'block':'none';}
+function openModal(t,c){document.getElementById('modalTitle').textContent=t;document.getElementById('modalBody').innerHTML=c;document.getElementById('modalOverlay').classList.add('active');}
+function closeModal(){document.getElementById('modalOverlay').classList.remove('active');}
+document.getElementById('modalOverlay').addEventListener('click',function(e){if(e.target===this)closeModal();});
+
+// ===== SELECTION MULTIPLE =====
+const bodyMap={troupeau:'troupeauBody',lait:'laitBody',lots:'embBody',repro:'reproBody',sante:'santeBody',dep:'depBody',alim:'alimBody',fin:'finBody'};
+const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
+function togAll(cb,sec){const ch=cb.checked;document.querySelectorAll('#'+bodyMap[sec]+' .row-checkbox').forEach(c=>{if(c.closest('tr').style.display!=='none')c.checked=ch;});updSelBar(sec);}
+function onRCh(sec){updSelBar(sec);}
+function updSelBar(sec){const cbs=document.querySelectorAll('#'+bodyMap[sec]+' .row-checkbox:checked');const bar=document.getElementById('selBar'+cap(sec));const cnt=document.getElementById('selCount'+cap(sec));if(bar&&cnt){cnt.textContent=cbs.length;bar.classList.toggle('active',cbs.length>0);}}
+function deselAll(sec){document.querySelectorAll('#'+bodyMap[sec]+' .row-checkbox').forEach(c=>c.checked=false);const mt=document.querySelector('#'+bodyMap[sec])?.closest('table')?.querySelector('.select-all-checkbox');if(mt)mt.checked=false;updSelBar(sec);}
+function delSel(dbKey,sec){const cbs=document.querySelectorAll('#'+bodyMap[sec]+' .row-checkbox:checked');if(!cbs.length){notify('Rien sélectionné','info');return;}if(!confirm(cbs.length+' élément(s) à supprimer ?'))return;const ids=Array.from(cbs).map(c=>c.dataset.id);S(DB[dbKey],G(DB[dbKey]).filter(x=>!ids.includes(x._id)));notify(ids.length+' supprimé(s)','info');renderAll();refreshDash();}
+
+// ===== FEED TABLE =====
+const FT=[{pv:150,ms:3.8,fp:.55,cp:.45,cmv:50},{pv:200,ms:5,fp:.52,cp:.48,cmv:55},{pv:250,ms:6,fp:.5,cp:.5,cmv:60},{pv:300,ms:7,fp:.48,cp:.52,cmv:65},{pv:350,ms:7.8,fp:.45,cp:.55,cmv:70},{pv:400,ms:8.3,fp:.43,cp:.57,cmv:75},{pv:450,ms:8.8,fp:.42,cp:.58,cmv:78},{pv:500,ms:9.3,fp:.4,cp:.6,cmv:80}];
+const FP={Fourrage:35,Concentre:175,CMV:450};
+function interp(p){if(p<=FT[0].pv)return{...FT[0]};if(p>=FT[FT.length-1].pv)return{...FT[FT.length-1]};for(let i=0;i<FT.length-1;i++){if(p>=FT[i].pv&&p<=FT[i+1].pv){const r=(p-FT[i].pv)/(FT[i+1].pv-FT[i].pv),o={};for(const k of Object.keys(FT[i]))o[k]=FT[i][k]+(FT[i+1][k]-FT[i][k])*r;return o;}}return{...FT[0]};}
+function calcR(){const nb=parseInt(document.getElementById('loNb').value)||0,pm=parseFloat(document.getElementById('loPM').value)||0,pf=parseFloat(document.getElementById('loPF').value)||0,gmq=parseFloat(document.getElementById('loGMQ').value)||.75;if(!nb||!pm||!pf||pf<=pm){document.getElementById('rRes').style.display='none';return;}const gain=pf-pm,dur=Math.ceil(gain/gmq),mid=(pm+pf)/2,b=interp(mid);let ms=b.ms*(gmq<=.5?.9:gmq<=.75?1:gmq<=1?1.08:1.15);const fpt=ms*b.fp,cpt=ms*b.cp,cmvt=b.cmv,ftot=fpt*nb,ctot=cpt*nb,fper=ftot*dur,cper=ctot*dur,cmvper=cmvt*nb*dur/1000;document.getElementById('rRes').style.display='block';document.getElementById('rGrid').innerHTML=`<div class="result-grid"><div class="result-item"><div class="ri-val">${gain}<span class="ri-unit">kg</span></div><div class="ri-lbl">Gain/tête</div></div><div class="result-item"><div class="ri-val">${dur}<span class="ri-unit">j</span></div><div class="ri-lbl">Durée</div></div><div class="result-item"><div class="ri-val">${ms.toFixed(1)}<span class="ri-unit">kg MS</span></div><div class="ri-lbl">MS/tête/j</div></div></div>`;document.getElementById('rDet').innerHTML=`<tr><td>🌿 Fourrage</td><td>${fpt.toFixed(1)}kg</td><td>${ftot.toFixed(1)}kg</td><td><b>${F(Math.round(fper))}kg</b></td></tr><tr><td>🌾 Concentré</td><td>${cpt.toFixed(1)}kg</td><td>${ctot.toFixed(1)}kg</td><td><b>${F(Math.round(cper))}kg</b></td></tr><tr><td>🧂 CMV</td><td>${cmvt.toFixed(0)}g</td><td>${(cmvt*nb).toFixed(0)}g</td><td><b>${cmvper.toFixed(1)}kg</b></td></tr>`;const cf=Math.round(fper)*FP.Fourrage,cc=Math.round(cper)*FP.Concentre,ccm=cmvper*FP.CMV,ct=cf+cc+ccm;document.getElementById('cDet').innerHTML=`<tr><td>Fourrage</td><td>${FP.Fourrage}</td><td>${F(Math.round(fper))}</td><td>${F(Math.round(cf))}</td></tr><tr><td>Concentré</td><td>${FP.Concentre}</td><td>${F(Math.round(cper))}</td><td>${F(Math.round(cc))}</td></tr><tr><td>CMV</td><td>${FP.CMV}</td><td>${cmvper.toFixed(1)}</td><td>${F(Math.round(ccm))}</td></tr><tr style="background:#e8f5e0;font-weight:700"><td colspan="3">TOTAL</td><td>${F(Math.round(ct))} FCFA</td></tr>`;window._lr={nb,pm,pf,gmq,dur,fpt,cpt,cmvt,ms,ct};}
+
+// ===== PROTOCOLS =====
+const PROTOS={PGF2a:{nom:'PGF2α',etapes:[{j:0,a:'💉 1ère PGF2α',t:'inj'},{j:11,a:'💉 2ème PGF2α',t:'inj'},{j:13,a:'👁️ Observation',t:'obs'},{j:14,a:'🎯 IA',t:'ia'}]},Ovsynch:{nom:'Ovsynch',etapes:[{j:0,a:'💉 GnRH',t:'inj'},{j:7,a:'💉 PGF2α',t:'inj'},{j:9,a:'💉 GnRH',t:'inj'},{j:10,a:'🎯 IA',t:'ia'}]},CIDR:{nom:'CIDR',etapes:[{j:0,a:'💉 GnRH + 🔵 Pose CIDR',t:'inj'},{j:7,a:'💉 PGF2α',t:'inj'},{j:8,a:'🔴 Retrait CIDR',t:'ret'},{j:10,a:'💉 GnRH',t:'inj'},{j:11,a:'🎯 IA',t:'ia'}]},Crestar:{nom:'Crestar',etapes:[{j:0,a:'💉 Norgestomet + 🟡 Pose implant',t:'inj'},{j:9,a:'🟡 Retrait + 💉 eCG',t:'ret'},{j:11,a:'🎯 IA',t:'ia'}]},CoSynch:{nom:'CoSynch',etapes:[{j:0,a:'💉 GnRH',t:'inj'},{j:7,a:'💉 PGF2α',t:'inj'},{j:9,a:'💉 GnRH + 🎯 IA',t:'ia'}]}};
+function genProto(){const t=document.getElementById('prT').value,d=document.getElementById('prD').value;if(!t||!d){document.getElementById('prRes').style.display='none';return;}const p=PROTOS[t];document.getElementById('prRes').style.display='block';let h='<div class="result-box" style="background:linear-gradient(135deg,#fdf0f7,#f8e0ee);border-color:#e91e8e"><h3 style="color:#e91e8e">📋 '+p.nom+'</h3><div class="protocol-timeline">';p.etapes.forEach((e,i)=>{h+=`<div class="proto-day"><div class="proto-marker"><div class="proto-dot ${e.t==='ia'?'ia':'active'}"></div>${i<p.etapes.length-1?'<div class="proto-line"></div>':''}</div><div class="proto-content"><div class="proto-jnum">J${e.j}</div><div class="proto-date">${ADF(d,e.j)}</div><div class="proto-action ${e.t==='ia'?'ia-action':''}">${e.a}</div></div></div>`;});h+='</div></div>';document.getElementById('prRes').innerHTML=h;}
+
+// ===== PARASIT =====
+const ZI={sahelienne:{n:'Sahélienne',d:'3 mois pluies'},['nord-soudanienne']:{n:'Nord-Soudanienne',d:'5 mois pluies'},['sud-soudanienne']:{n:'Sud-Soudanienne',d:'6 mois pluies'}};
+function genPar(){const z=document.getElementById('dpZ').value,y=parseInt(document.getElementById('dpY').value)||2025,nb=parseInt(document.getElementById('dpNb').value)||30,ts=document.getElementById('dpTs').value==='oui',dv=document.getElementById('dpDv').value==='oui';if(!z){document.getElementById('parRes').style.display='none';return;}let prog=[];if(z==='sahelienne'){prog=[{m:`${y}-01-15`,j:'Jan',a:'🐛 Déparasitage interne',p:'Albendazole 10mg/kg PO'},{m:`${y}-06-15`,j:'Juin',a:'🐛 Dép. pré-hivernage',p:'Ivermectine 0,2mg/kg SC'},{m:`${y}-08-15`,j:'Août',a:'🐛 Dép. mixte (pic)',p:'Ivermectine SC'},{m:`${y}-10-15`,j:'Oct',a:'🐛 Dép. post-hivernage',p:'Albendazole PO'}];}else if(z==='nord-soudanienne'){prog=[{m:`${y}-01-15`,j:'Jan',a:'🐛 Dép. interne',p:'Albendazole PO'},{m:`${y}-05-15`,j:'Mai',a:'🐛 Dép. pré-pluies',p:'Ivermectine SC'},{m:`${y}-07-15`,j:'Juil',a:'🐛 Dép. mixte',p:'Ivermectine + Amitraze'},{m:`${y}-09-15`,j:'Sept',a:'🐛 2ème interne',p:'Lévamisole'},{m:`${y}-11-15`,j:'Nov',a:'🐛 Dép. post-pluies',p:'Albendazole PO'}];}else{prog=[{m:`${y}-01-15`,j:'Jan',a:'🐛 Dép. interne',p:'Albendazole PO'},{m:`${y}-04-15`,j:'Avr',a:'🐛 Pré-pluies',p:'Ivermectine SC'},{m:`${y}-06-15`,j:'Juin',a:'🐛 Mixte',p:'Ivermectine + Amitraze'},{m:`${y}-08-01`,j:'Août',a:'🐛 Pic',p:'Lévamisole'},{m:`${y}-10-15`,j:'Oct',a:'🐛 Post-pluies',p:'Albendazole'}];}
+    if(dv){prog.push({m:`${y}-11-01`,j:'Nov',a:'🐛 Anti-douve',p:'Triclabendazole 12mg/kg PO'});prog.push({m:`${y}-02-15`,j:'Fév',a:'🐛 Anti-douve',p:'Albendazole 10mg/kg'});}
+    if(ts){prog.push({m:`${y}-05-01`,j:'Mai',a:'💉 Prévention trypanosomose',p:'Isométamidium 1mg/kg IM'});prog.push({m:`${y}-09-01`,j:'Sept',a:'💉 Rappel trypanosomose',p:'Isométamidium 1mg/kg IM'});}
+    prog.sort((a,b)=>a.m.localeCompare(b.m));
+    const nI=prog.filter(p=>p.a.includes('interne')||p.a.includes('Mixte')||p.a.includes('Pic')||p.a.includes('pluies')).length;const nE=prog.filter(p=>p.a.includes('Mixte')).length;const nDv=dv?2:0;const nTr=ts?2:0;
+    const budget=(nI*200+nE*80+nDv*500+nTr*600)*nb;
+    let h=`<div class="parasit-card"><h4>📅 ${ZI[z].n} — ${y} (${nb} têtes)</h4><div class="protocol-timeline">`;prog.forEach((p,i)=>{const dt=new Date(p.m).toLocaleDateString('fr-FR',{day:'numeric',month:'long'});h+=`<div class="proto-day"><div class="proto-marker"><div class="proto-dot parasit"></div>${i<prog.length-1?'<div class="proto-line"></div>':''}</div><div class="proto-content"><div class="proto-jnum">${p.j}</div><div class="proto-date">${dt}</div><div class="proto-action parasit-action">${p.a}<br><small><b>Produit:</b> ${p.p}</small></div></div></div>`;});h+=`</div></div><div class="parasit-card" style="margin-top:10px"><h4>💰 Budget estimé: <span style="color:var(--primary)">${F(budget)} FCFA</span> (${F(Math.round(budget/nb))}/tête/an)</h4></div>`;
+    document.getElementById('parRes').style.display='block';document.getElementById('parRes').innerHTML=h;
+    window._lp={zone:ZI[z].n,annee:y,nb,budget,prog};
+}
+function saveParProg(){if(!window._lp){notify('Générez d\'abord','error');return;}const p=window._lp;const ps=G(DB.parasitProg);ps.push({_id:U(),zone:p.zone,annee:p.annee,nb:p.nb,budget:p.budget,prog:p.prog,date:T()});S(DB.parasitProg,ps);addAct('🐛 Programme enregistré');notify('Programme OK !');renderAll();}
+
+// ===== ANIMAL =====
+function saveAnimal(){const id=document.getElementById('aId').value.trim(),race=document.getElementById('aRace').value,sexe=document.getElementById('aSexe').value,cat=document.getElementById('aCat').value;if(!id||!race||!sexe||!cat){notify('Champs * requis','error');return;}const a=G(DB.animals);if(a.find(x=>x.id===id)){notify('ID existe !','error');return;}a.push({_id:U(),id,nom:document.getElementById('aNom').value.trim(),race,sexe,dateNaiss:document.getElementById('aDN').value,poids:parseFloat(document.getElementById('aPds').value)||0,categorie:cat,statut:document.getElementById('aStat').value});S(DB.animals,a);addAct('🐄 '+id);notify('OK !');clearA();renderAll();}
+function clearA(){['aId','aNom','aDN','aPds'].forEach(i=>document.getElementById(i).value='');['aRace','aSexe','aCat'].forEach(i=>document.getElementById(i).selectedIndex=0);}
+function renderAnimals(){const a=G(DB.animals),tb=document.getElementById('troupeauBody');if(!a.length){tb.innerHTML='<tr><td colspan="9" style="text-align:center;color:#999;padding:18px">Vide 🐄</td></tr>';return;}tb.innerHTML=a.map(x=>`<tr data-cat="${x.categorie}" data-statut="${x.statut}" data-search="${(x.id+' '+x.nom+' '+x.race).toLowerCase()}"><td><input type="checkbox" class="row-checkbox" data-id="${x._id}" onchange="onRCh('troupeau')"></td><td><b>${x.id}</b></td><td>${x.nom||'--'}</td><td>${x.race}</td><td>${x.sexe}</td><td><span class="badge badge-primary">${x.categorie}</span></td><td>${x.poids||'--'}</td><td><span class="badge ${x.statut==='Actif'?'badge-success':x.statut==='Vendu'?'badge-info':'badge-danger'}">${x.statut}</span></td><td><button class="btn btn-sm btn-info" onclick="openModal('🐄 '+${JSON.stringify(x.id)},'ID: ${x.id}<br>Race: ${x.race}<br>Poids: ${x.poids||"--"}kg')">👁️</button></td></tr>`).join('');}
+function filtA(){const se=document.getElementById('srcA').value.toLowerCase(),c=document.getElementById('fCat').value,st=document.getElementById('fStat').value;document.querySelectorAll('#troupeauBody tr').forEach(r=>{r.style.display=(!se||r.dataset.search?.includes(se))&&(!c||r.dataset.cat===c)&&(!st||r.dataset.statut===st)?'':'none';});}
+
+// ===== LAIT =====
+function saveLait(){const d=document.getElementById('lD').value,v=document.getElementById('lV').value;if(!d||!v){notify('Requis','error');return;}const m=parseFloat(document.getElementById('lMat').value)||0,sr=parseFloat(document.getElementById('lSoir').value)||0;G(DB.lait).push({_id:U(),date:d,vache:v,matin:m,soir:sr,total:m+sr});const l=G(DB.lait);l.push({_id:U(),date:d,vache:v,matin:m,soir:sr,total:m+sr});S(DB.lait,l);addAct('🥛 '+v+': '+(m+sr)+'L');notify((m+sr)+'L OK');renderAll();document.getElementById('lMat').value='';document.getElementById('lSoir').value='';}
+function renderLait(){const l=G(DB.lait).sort((a,b)=>b.date.localeCompare(a.date));document.getElementById('laitBody').innerHTML=!l.length?'<tr><td colspan="6" style="text-align:center;color:#999">Vide</td></tr>':l.map(x=>`<tr><td><input type="checkbox" class="row-checkbox" data-id="${x._id}" onchange="onRCh('lait')"></td><td>${x.date}</td><td><b>${x.vache}</b></td><td>${x.matin}</td><td>${x.soir}</td><td><b>${x.total}L</b></td></tr>`).join('');const t=T(),tl=l.filter(x=>x.date===t),tt=tl.reduce((a,x)=>a+x.total,0),vc=new Set(tl.map(x=>x.vache)).size,mo=t.substring(0,7),ml=l.filter(x=>x.date.startsWith(mo)).reduce((a,x)=>a+x.total,0);document.getElementById('nVT').textContent=vc;document.getElementById('pJ').textContent=tt.toFixed(1)+'L';document.getElementById('pM').textContent=ml.toFixed(1)+'L';}
+
+// ===== EMBOUCHE (auto-expense on lot creation) =====
+function saveLot(){const n=document.getElementById('loN').value.trim(),nb=parseInt(document.getElementById('loNb').value)||0,pm=parseFloat(document.getElementById('loPM').value)||0,pf=parseFloat(document.getElementById('loPF').value)||0;if(!n||!nb||!pm||!pf||pf<=pm){notify('Champs requis','error');return;}const r=window._lr||{};const l={_id:U(),nom:n,nb,pm,pf,gmq:parseFloat(document.getElementById('loGMQ').value)||.75,db:document.getElementById('loDB').value||T(),dur:r.dur||0,fpt:r.fpt||0,cpt:r.cpt||0,cmvt:r.cmvt||0,ms:r.ms||0,ct:r.ct||0,statut:'En cours'};const ls=G(DB.lots);ls.push(l);S(DB.lots,ls);addAct('📦 '+n+' ('+nb+' têtes)');
+    // ★ AUTO-EXPENSE: Coût alimentation embouche → Finances
+    if(r.ct && r.ct > 0) {
+        autoExpense(l.db, 'Achat aliment', Math.round(r.ct), 'Alimentation lot embouche "'+n+'" ('+nb+' têtes, '+r.dur+'j)', 'Embouche');
+    }
+    notify('Lot créé + dépense enregistrée !');renderAll();document.getElementById('loN').value='';document.getElementById('rRes').style.display='none';}
+function renderEmb(){const lots=G(DB.lots);document.getElementById('embBody').innerHTML=!lots.length?'<tr><td colspan="8" style="text-align:center;color:#999">Vide</td></tr>':lots.map(l=>`<tr><td><input type="checkbox" class="row-checkbox" data-id="${l._id}" onchange="onRCh('lots')"></td><td><b>${l.nom}</b></td><td>${l.nb}</td><td>${l.pm}→${l.pf}kg</td><td>${l.gmq}kg/j</td><td>${DB2(l.db,T())}/${l.dur}j</td><td>${l.ct?F(Math.round(l.ct)):'--'} <span class="auto-expense">→ Fin.</span></td><td><span class="badge badge-success">${l.statut}</span></td></tr>`).join('');document.getElementById('nE').textContent=G(DB.animals).filter(a=>a.categorie==='Bœuf embouche'&&a.statut==='Actif').length;}
+
+// ===== REPRO (auto-expense for IA and Protocols) =====
+function saveChal(){const v=document.getElementById('chV').value,d=document.getElementById('chD').value;if(!v||!d){notify('Requis','error');return;}saveRep({_id:U(),type:'Chaleur',vache:v,date:d,details:'Signes: '+document.getElementById('chS').value,cout:0},'🔥 '+v);}
+function saveIAr(){const v=document.getElementById('iaV').value,d=document.getElementById('iaD').value;if(!v||!d){notify('Requis','error');return;}const cout=parseInt(document.getElementById('iaC').value)||0;saveRep({_id:U(),type:'IA',vache:v,date:d,details:'Taureau: '+(document.getElementById('iaT').value||'--')+' | Tech: '+(document.getElementById('iaTech').value||'--'),cout:cout},'💉 IA: '+v);
+    // ★ AUTO-EXPENSE: Coût IA → Finances
+    if(cout > 0) autoExpense(d, 'IA/Reproduction', cout, 'Insémination '+v+' ('+(document.getElementById('iaT').value||'--')+')', 'Reproduction/IA');
+}
+function saveGest(){const v=document.getElementById('gV').value,d=document.getElementById('gD').value;if(!v||!d){notify('Requis','error');return;}const r=document.getElementById('gR').value;saveRep({_id:U(),type:'Gestation',vache:v,date:d,details:'Résultat: '+r,resultat:r,cout:0},'🤰 '+v+': '+r);}
+function saveVel(){const v=document.getElementById('vV').value,d=document.getElementById('vD').value;if(!v||!d){notify('Requis','error');return;}saveRep({_id:U(),type:'Vêlage',vache:v,date:d,details:document.getElementById('vSx').value+' | '+document.getElementById('vDr').value,cout:0},'🐣 '+v);}
+function saveRep(r,msg){const rp=G(DB.repro);rp.push(r);S(DB.repro,rp);addAct(msg);notify('OK !');renderAll();refreshDash();}
+function saveProto(){const t=document.getElementById('prT').value,d=document.getElementById('prD').value,v=document.getElementById('prV').value;if(!t||!d){notify('Requis','error');return;}const p=PROTOS[t],ia=p.etapes.find(e=>e.t==='ia');const cout=parseInt(document.getElementById('prCout').value)||0;const r={_id:U(),type:'Protocole',vache:v||'--',date:d,details:p.nom+' | IA prévue: '+(ia?AD(d,ia.j):'--'),cout:cout};const rp=G(DB.repro);rp.push(r);S(DB.repro,rp);
+    // ★ AUTO-EXPENSE: Coût protocole → Finances
+    if(cout > 0) autoExpense(d, 'IA/Reproduction', cout, 'Protocole '+p.nom+' — '+v, 'Protocole repro');
+    addAct('📋 Protocole '+p.nom);notify('Protocole enregistré + dépense auto !');renderAll();}
+function renderRepro(){const rp=G(DB.repro).sort((a,b)=>b.date.localeCompare(a.date));document.getElementById('reproBody').innerHTML=!rp.length?'<tr><td colspan="6" style="text-align:center;color:#999">Vide</td></tr>':rp.map(r=>`<tr><td><input type="checkbox" class="row-checkbox" data-id="${r._id}" onchange="onRCh('repro')"></td><td>${r.date}</td><td><b>${r.vache}</b></td><td><span class="badge ${r.type==='Vêlage'?'badge-success':r.type==='Gestation'?'badge-info':r.type==='IA'?'badge-warning':r.type==='Protocole'?'badge-purple':'badge-secondary'}">${r.type}</span></td><td>${r.details}</td><td>${r.cout?F(r.cout)+' <span class="auto-expense">→Fin</span>':'--'}</td></tr>`).join('');const gs=rp.filter(r=>r.type==='Gestation'&&r.resultat==='Positive'),ia=rp.filter(r=>r.type==='IA');document.getElementById('nG').textContent=gs.length;document.getElementById('nVl').textContent=rp.filter(r=>r.type==='Vêlage').length;document.getElementById('nIA').textContent=ia.length;}
+
+// ===== SANTÉ (auto-expense already) =====
+function saveVac(){const d=document.getElementById('vcD').value,n=document.getElementById('vcN').value;if(!d||!n){notify('Requis','error');return;}const cout=parseInt(document.getElementById('vcC').value)||0;const r={_id:U(),type:'Vaccination',date:d,animal:document.getElementById('vcA').value||'Tout',details:n,cout:cout,rappel:document.getElementById('vcR').value};const sa=G(DB.sante);sa.push(r);S(DB.sante,sa);addAct('💉 '+n);
+    // ★ AUTO-EXPENSE
+    if(cout>0) autoExpense(d,'Frais vétérinaires',cout,'Vaccination '+n+' — '+r.animal,'Santé/Vaccin');
+    notify('Vaccin OK + dépense auto !');renderAll();refreshDash();}
+function saveTr(){const d=document.getElementById('trD').value,a=document.getElementById('trA').value;if(!d||!a){notify('Requis','error');return;}const cout=parseInt(document.getElementById('trC').value)||0;const r={_id:U(),type:'Traitement',date:d,animal:a,details:(document.getElementById('trDg').value||'--')+' → '+(document.getElementById('trMd').value||'--'),cout:cout,rappel:''};const sa=G(DB.sante);sa.push(r);S(DB.sante,sa);addAct('💊 '+a);
+    // ★ AUTO-EXPENSE
+    if(cout>0) autoExpense(d,'Frais vétérinaires',cout,'Traitement '+a+' — '+(document.getElementById('trDg').value||''),  'Santé/Traitement');
+    notify('Traitement OK + dépense auto !');renderAll();refreshDash();}
+function renderSante(){const sa=G(DB.sante).sort((a,b)=>b.date.localeCompare(a.date));document.getElementById('santeBody').innerHTML=!sa.length?'<tr><td colspan="8" style="text-align:center;color:#999">Vide</td></tr>':sa.map(x=>{const rp=x.rappel&&new Date(x.rappel)<=new Date()?'<span class="badge badge-danger">⚠️ Échu</span>':x.rappel||'--';return`<tr><td><input type="checkbox" class="row-checkbox" data-id="${x._id}" onchange="onRCh('sante')"></td><td>${x.date}</td><td><b>${x.animal}</b></td><td><span class="badge ${x.type==='Vaccination'?'badge-info':'badge-danger'}">${x.type}</span></td><td>${x.details}</td><td>${x.cout?F(x.cout)+'<span class="auto-expense">→Fin</span>':'--'}</td><td>${rp}</td><td>${x.cout?'<span class="auto-expense">Auto</span>':'Manuel'}</td></tr>`;}).join('');const alerts=sa.filter(x=>x.rappel&&new Date(x.rappel)<=new Date(Date.now()+7*864e5));document.getElementById('santeAlerts').innerHTML=alerts.map(a=>`<div class="alert alert-warning">⚠️ Rappel ${a.type}: <b>${a.animal}</b> — ${a.rappel}</div>`).join('');}
+
+// ===== DÉPARASITAGE (auto-expense) =====
+function saveDepMan(){const d=document.getElementById('dmD').value;if(!d){notify('Date requise','error');return;}const cout=parseInt(document.getElementById('dmC').value)||0;const r={_id:U(),date:d,animal:document.getElementById('dmA').value||'Tout le troupeau',type:document.getElementById('dmT').value,produit:document.getElementById('dmP').value,poso:document.getElementById('dmPo').value,prochain:document.getElementById('dmNx').value,cout:cout,veto:document.getElementById('dmVt').value};const dp=G(DB.deparasitage);dp.push(r);S(DB.deparasitage,dp);addAct('🐛 Dép: '+r.animal);
+    // ★ AUTO-EXPENSE
+    if(cout>0) autoExpense(d,'Frais vétérinaires',cout,'Déparasitage '+r.type+' — '+r.produit+' — '+r.animal,'Déparasitage');
+    notify('Déparasitage OK + dépense auto !');renderAll();}
+function renderDep(){const dp=G(DB.deparasitage).sort((a,b)=>b.date.localeCompare(a.date));document.getElementById('depBody').innerHTML=!dp.length?'<tr><td colspan="7" style="text-align:center;color:#999">Vide</td></tr>':dp.map(x=>`<tr><td><input type="checkbox" class="row-checkbox" data-id="${x._id}" onchange="onRCh('dep')"></td><td>${x.date}</td><td><b>${x.animal}</b></td><td>${x.type}</td><td>${x.produit}</td><td>${x.cout?F(x.cout)+'<span class="auto-expense">→Fin</span>':'--'}</td><td>${x.prochain&&new Date(x.prochain)<=new Date()?'<span class="badge badge-danger">⚠️</span>':x.prochain||'--'}</td></tr>`).join('');}
+
+// ===== ALIMENTATION (auto-expense on Achat) =====
+function saveStock(){const tp=document.getElementById('stT').value;if(!tp){notify('Type requis','error');return;}const q=parseFloat(document.getElementById('stQ').value)||0,pu=parseFloat(document.getElementById('stPU').value)||0,op=document.getElementById('stOp').value;const montant=q*pu;const r={_id:U(),date:document.getElementById('stD').value||T(),type:tp,operation:op,quantite:q,montant:montant};const st=G(DB.stocks);st.push(r);S(DB.stocks,st);addAct('📦 '+op+': '+q+'kg '+tp);
+    // ★ AUTO-EXPENSE on purchase
+    if(op==='Achat' && montant > 0) autoExpense(r.date,'Achat aliment',montant,q+'kg de '+tp,'Alimentation/Achat');
+    notify('Stock OK'+(op==='Achat'&&montant>0?' + dépense auto !':''));renderAll();document.getElementById('stQ').value='';document.getElementById('stPU').value='';}
+function renderAlim(){const st=G(DB.stocks),map={};st.forEach(x=>{if(!map[x.type])map[x.type]={q:0,v:0};if(x.operation==='Achat'){map[x.type].q+=x.quantite;map[x.type].v+=x.montant;}else map[x.type].q-=x.quantite;});const se=Object.entries(map);document.getElementById('stockBody').innerHTML=!se.length?'<tr><td colspan="4" style="text-align:center;color:#999">Vide</td></tr>':se.map(([t,d])=>{const lv=d.q>500?'green':d.q>100?'orange':'red';return`<tr><td><b>${t}</b></td><td>${F(Math.max(0,d.q))}</td><td>${F(Math.max(0,d.v))}</td><td><span class="status-dot ${lv}"></span>${d.q>500?'OK':d.q>100?'Attention':'Critique'}</td></tr>`;}).join('');document.getElementById('alimBody').innerHTML=!st.length?'<tr><td colspan="7" style="text-align:center;color:#999">Vide</td></tr>':st.sort((a,b)=>b.date.localeCompare(a.date)).map(x=>`<tr><td><input type="checkbox" class="row-checkbox" data-id="${x._id}" onchange="onRCh('alim')"></td><td>${x.date}</td><td><span class="badge ${x.operation==='Achat'?'badge-success':'badge-warning'}">${x.operation}</span></td><td>${x.type}</td><td>${F(x.quantite)}</td><td>${x.montant?F(x.montant):'--'}</td><td>${x.operation==='Achat'&&x.montant?'<span class="auto-expense">→Fin</span>':'--'}</td></tr>`).join('');}
+
+// ===== FINANCES =====
+function saveFin(){const d=document.getElementById('fnD').value,m=parseInt(document.getElementById('fnM').value),c=document.getElementById('fnCat').value;if(!d||!m||!c){notify('Requis','error');return;}const r={_id:U(),date:d,type:document.getElementById('fnT').value,categorie:c,montant:m,mode:document.getElementById('fnMo').value,description:document.getElementById('fnDesc').value,source:'Manuel'};const f=G(DB.finances);f.push(r);S(DB.finances,f);addAct('💰 '+r.type+': '+F(m));notify('OK !');renderAll();refreshDash();document.getElementById('fnM').value='';document.getElementById('fnDesc').value='';}
+function renderFin(){const f=G(DB.finances).sort((a,b)=>b.date.localeCompare(a.date));document.getElementById('finBody').innerHTML=!f.length?'<tr><td colspan="8" style="text-align:center;color:#999">Vide</td></tr>':f.map(x=>{const isAuto=(x.source||'').startsWith('Auto');return`<tr data-type="${x.type}" data-source="${isAuto?'Auto':'Manuel'}" data-search="${(x.categorie+' '+x.description+' '+(x.source||'')).toLowerCase()}"><td><input type="checkbox" class="row-checkbox" data-id="${x._id}" onchange="onRCh('fin')"></td><td>${x.date}</td><td><span class="badge ${x.type==='Recette'?'badge-success':'badge-danger'}">${x.type}</span></td><td>${x.categorie}</td><td>${x.description||'--'}</td><td style="font-weight:700;color:${x.type==='Recette'?'var(--success)':'var(--danger)'};">${x.type==='Recette'?'+':'-'}${F(x.montant)}</td><td>${x.mode}</td><td>${isAuto?'<span class="badge badge-teal">'+x.source+'</span>':'<span class="badge badge-secondary">Manuel</span>'}</td></tr>`;}).join('');const rec=f.filter(x=>x.type==='Recette').reduce((a,x)=>a+x.montant,0),dep=f.filter(x=>x.type==='Dépense').reduce((a,x)=>a+x.montant,0);document.getElementById('fR').textContent=F(rec);document.getElementById('fD').textContent=F(dep);document.getElementById('fS').textContent=F(rec-dep);}
+function filtF(){const se=document.getElementById('srcF')?.value?.toLowerCase()||'',t=document.getElementById('fFT')?.value||'',src=document.getElementById('fFS')?.value||'';document.querySelectorAll('#finBody tr').forEach(r=>{r.style.display=(!se||r.dataset.search?.includes(se))&&(!t||r.dataset.type===t)&&(!src||r.dataset.source===src)?'':'none';});}
+
+// ===== RAPPORTS =====
+function genRap(){const tp=document.getElementById('rpT').value,du=document.getElementById('rpDu').value,au=document.getElementById('rpAu').value;let h='<div style="text-align:center;margin-bottom:10px"><h2 style="color:var(--primary)">René OUATTARA — Ka Faso Nafa Kama</h2></div><hr style="margin:8px 0">';const a=G(DB.animals),act=a.filter(x=>x.statut==='Actif');if(tp==='general'){const cats={};act.forEach(x=>{cats[x.categorie]=(cats[x.categorie]||0)+1;});h+=`<h3>Troupeau: ${act.length} (♂${act.filter(x=>x.sexe==='Mâle').length} ♀${act.filter(x=>x.sexe==='Femelle').length})</h3><table style="margin-top:8px"><thead><tr><th>Cat.</th><th>Nb</th></tr></thead><tbody>${Object.entries(cats).map(([c,n])=>`<tr><td>${c}</td><td>${n}</td></tr>`).join('')}</tbody></table>`;}
+    else if(tp==='financier'){let f=G(DB.finances);if(du)f=f.filter(x=>x.date>=du);if(au)f=f.filter(x=>x.date<=au);const rec=f.filter(x=>x.type==='Recette').reduce((a,x)=>a+x.montant,0),dep=f.filter(x=>x.type==='Dépense').reduce((a,x)=>a+x.montant,0);const autoD=f.filter(x=>x.type==='Dépense'&&(x.source||'').startsWith('Auto'));const manD=f.filter(x=>x.type==='Dépense'&&!(x.source||'').startsWith('Auto'));const catAuto={};autoD.forEach(x=>{catAuto[x.source||'Auto']=(catAuto[x.source||'Auto']||0)+x.montant;});h+=`<h3>💰 Rapport Financier Complet</h3><p style="color:var(--success)"><b>Recettes:</b> +${F(rec)} FCFA</p><p style="color:var(--danger)"><b>Dépenses totales:</b> -${F(dep)} FCFA</p><p><b>Solde:</b> ${F(rec-dep)} FCFA</p><hr style="margin:10px 0"><h4>📊 Détail des dépenses auto-enregistrées:</h4><table style="margin-top:6px"><thead><tr><th>Source</th><th>Montant</th></tr></thead><tbody>${Object.entries(catAuto).map(([s,m])=>`<tr><td>${s}</td><td>${F(m)} FCFA</td></tr>`).join('')}<tr style="font-weight:700"><td>Total auto</td><td>${F(autoD.reduce((a,x)=>a+x.montant,0))} FCFA</td></tr><tr><td>Total manuel</td><td>${F(manD.reduce((a,x)=>a+x.montant,0))} FCFA</td></tr></tbody></table>`;}
+    else{h+='<p>Rapport en développement...</p>';}document.getElementById('rpCont').innerHTML=h;document.getElementById('rpRes').style.display='block';}
+
+// ===== SELECTORS =====
+function updSel(){const a=G(DB.animals),fem=a.filter(x=>x.sexe==='Femelle'&&x.statut==='Actif'),lait=a.filter(x=>x.categorie==='Vache laitière'&&x.statut==='Actif'),act=a.filter(x=>x.statut==='Actif');const o=arr=>'<option value="">--</option>'+arr.map(x=>`<option value="${x.id}">${x.id}${x.nom?' ('+x.nom+')':''}</option>`).join('');document.getElementById('lV').innerHTML=o(lait);['chV','iaV','gV','vV'].forEach(id=>{const el=document.getElementById(id);if(el)el.innerHTML=o(fem);});const ta=document.getElementById('trA');if(ta)ta.innerHTML=o(act);}
+
+// ===== DASHBOARD =====
+function refreshDash(){const a=G(DB.animals),act=a.filter(x=>x.statut==='Actif'),l=G(DB.lait),f=G(DB.finances),sa=G(DB.sante),rp=G(DB.repro),dp=G(DB.deparasitage);const t=T(),tl=l.filter(x=>x.date===t).reduce((a,x)=>a+x.total,0);const alerts=sa.filter(x=>x.rappel&&new Date(x.rappel)<=new Date(Date.now()+7*864e5));const depAl=dp.filter(x=>x.prochain&&new Date(x.prochain)<=new Date(Date.now()+7*864e5));const totAl=alerts.length+depAl.length;const mo=t.substring(0,7),mR=f.filter(x=>x.type==='Recette'&&x.date.startsWith(mo)).reduce((a,x)=>a+x.montant,0),mD=f.filter(x=>x.type==='Dépense'&&x.date.startsWith(mo)).reduce((a,x)=>a+x.montant,0);
+    document.getElementById('sfA').textContent=act.length;document.getElementById('sfL').textContent=tl.toFixed(1)+'L';document.getElementById('sfAl').textContent=totAl;document.getElementById('badgeAnim').textContent=act.length;const ba=document.getElementById('badgeAlert');if(totAl){ba.textContent=totAl;ba.style.display='';}else ba.style.display='none';
+    document.getElementById('tbC').textContent=act.length;document.getElementById('tbL').textContent=tl.toFixed(1)+'L';
+    document.getElementById('dC').textContent=act.length;document.getElementById('dCt').textContent=act.filter(x=>x.sexe==='Mâle').length+'♂ '+act.filter(x=>x.sexe==='Femelle').length+'♀';document.getElementById('dL').textContent=tl.toFixed(1)+'L';document.getElementById('dE').textContent=act.filter(x=>x.categorie==='Bœuf embouche').length;document.getElementById('dG').textContent=rp.filter(r=>r.type==='Gestation'&&r.resultat==='Positive').length;document.getElementById('dAl').textContent=totAl;document.getElementById('dS').textContent=F(mR-mD);
+    // Lait chart
+    const cd=document.getElementById('laitChart'),l7=[];for(let i=6;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const ds=d.toISOString().split('T')[0];l7.push({total:l.filter(x=>x.date===ds).reduce((a,x)=>a+x.total,0),label:d.toLocaleDateString('fr-FR',{weekday:'short',day:'numeric'})});}const mx=Math.max(...l7.map(d=>d.total),1);cd.innerHTML=l7.map(d=>`<div class="bar-col"><div class="bar-value">${d.total.toFixed(1)}</div><div class="bar" style="height:${(d.total/mx)*130}px;background:linear-gradient(to top,var(--info),#20c997)"></div><div class="bar-label">${d.label}</div></div>`).join('');
+    // Troupeau chart
+    const cats={};act.forEach(x=>{cats[x.categorie]=(cats[x.categorie]||0)+1;});const mc=Math.max(...Object.values(cats),1),cols=['#2d5016','#4a7c28','#8B4513','#17a2b8','#e91e8e','#d4a017','#dc3545'];document.getElementById('troupChart').innerHTML=Object.entries(cats).map(([c,n],i)=>`<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><div style="width:85px;font-size:.7em;text-align:right;font-weight:600;white-space:nowrap;overflow:hidden">${c}</div><div style="flex:1;height:18px;background:#eee;border-radius:4px;overflow:hidden"><div style="width:${n/mc*100}%;height:100%;background:${cols[i%cols.length]};border-radius:4px;display:flex;align-items:center;padding-left:4px;color:#fff;font-weight:700;font-size:.7em">${n}</div></div></div>`).join('');
+    // Auto-expenses summary
+    const autoExps=f.filter(x=>(x.source||'').startsWith('Auto')).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,8);
+    document.getElementById('autoExpBody').innerHTML=!autoExps.length?'<tr><td colspan="4" style="text-align:center;color:#999">Aucune dépense auto</td></tr>':autoExps.map(x=>`<tr><td>${x.date}</td><td><span class="badge badge-teal">${x.source}</span></td><td>${x.description||'--'}</td><td style="color:var(--danger);font-weight:700">-${F(x.montant)}</td></tr>`).join('');
+    // Activities
+    const acts=G(DB.activities);document.getElementById('recentAct').innerHTML=!acts.length?'<div class="timeline-item"><div class="timeline-date">Bienvenue!</div><div>→ Troupeau 🐄</div></div>':acts.slice(0,8).map(a=>`<div class="timeline-item"><div class="timeline-date">${a.date}</div><div>${a.text}</div></div>`).join('');
+    let ah='';if(totAl)ah+=`<div class="alert alert-warning">⚠️ <b>${totAl}</b> alerte(s)</div>`;if(!act.length)ah+=`<div class="alert alert-info">ℹ️ → <b>Troupeau</b></div>`;document.getElementById('dashAlerts').innerHTML=ah;}
+
+function exportCSV(tid){const t=document.getElementById(tid);if(!t)return;let csv=[];t.querySelectorAll('tr').forEach(r=>{const d=[];r.querySelectorAll('td:not(:first-child),th:not(:first-child)').forEach(c=>d.push('"'+c.textContent.replace(/"/g,'""').trim()+'"'));if(d.length)csv.push(d.join(';'));});const b=new Blob(['\uFEFF'+csv.join('\n')],{type:'text/csv;charset=utf-8;'}),u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=tid+'_'+T()+'.csv';a.click();URL.revokeObjectURL(u);notify('CSV!');}
+
+function renderAll(){renderAnimals();renderLait();renderEmb();renderRepro();renderSante();renderDep();renderAlim();renderFin();updSel();}
+window.renderAll = renderAll;
+window.refreshDash = refreshDash;
+
+document.addEventListener('DOMContentLoaded',function(){
+    document.querySelectorAll('input[type="date"]').forEach(i=>{if(!i.value)i.value=T();});
+    document.getElementById('curDate').textContent=new Date().toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+    renderAll();refreshDash();
+});
+</script>
+</body>
+</html>
